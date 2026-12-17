@@ -67,11 +67,20 @@ export const verification = pgTable("verification", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-/* ---------- Templates (admin editable) ---------- */
+/* ---------- Flows (admin editable, drawn in the flow builder) ---------- */
+export const flows = pgTable("flows", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull().default(""),
+  isDefault: boolean("is_default").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const templateStages = pgTable(
   "template_stages",
   {
     id: serial("id").primaryKey(),
+    flowId: integer("flow_id").notNull().references(() => flows.id, { onDelete: "cascade" }),
     key: text("key").notNull(),
     name: text("name").notNull(),
     track: text("track").notNull(), // common | text | design
@@ -84,8 +93,10 @@ export const templateStages = pgTable(
     maxRounds: integer("max_rounds"),
     skippable: boolean("skippable").notNull().default(false),
     isAcceptance: boolean("is_acceptance").notNull().default(false),
+    posX: integer("pos_x"),
+    posY: integer("pos_y"),
   },
-  (t) => [uniqueIndex("template_stages_key_idx").on(t.key)],
+  (t) => [uniqueIndex("template_stages_flow_key_idx").on(t.flowId, t.key)],
 );
 
 export const settings = pgTable("settings", {
@@ -101,6 +112,7 @@ export const projects = pgTable("projects", {
   priority: text("priority").notNull().default("normal"), // low | normal | high
   description: text("description").notNull().default(""),
   sectionId: integer("section_id").notNull().references(() => sections.id),
+  flowId: integer("flow_id").notNull().references(() => flows.id),
   ownerId: text("owner_id").references(() => user.id),
   deadline: date("deadline", { mode: "string" }).notNull(),
   status: text("status").notNull().default("active"), // active | awaiting_acceptance | completed
@@ -126,6 +138,8 @@ export const projectStages = pgTable("project_stages", {
   maxRounds: integer("max_rounds"),
   skippable: boolean("skippable").notNull().default(false),
   isAcceptance: boolean("is_acceptance").notNull().default(false),
+  posX: integer("pos_x"),
+  posY: integer("pos_y"),
   round: integer("round").notNull().default(1),
   status: text("status").notNull().default("not_started"),
   assigneeId: text("assignee_id").references(() => user.id),

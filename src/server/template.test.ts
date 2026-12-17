@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { asc } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { schema, type DB } from "@/db";
 import { seedReference } from "./seed";
 import * as tpl from "./template";
@@ -12,11 +13,21 @@ import { validateTemplate } from "@/lib/workflow";
 import type { Actor } from "@/lib/permissions";
 
 let db: DB;
+let flowId: number;
 const admin: Actor = { id: "admin", role: "admin", sectionId: null };
 const incharge: Actor = { id: "ic", role: "rnd_incharge", sectionId: null };
 
-const all = () => db.select().from(schema.templateStages).orderBy(asc(schema.templateStages.position));
-const byKey = async (k: string) => (await all()).find((s) => s.key === k)!;
+const stagesOf = (id: number) => db.select().from(schema.templateStages).where(eq(schema.templateStages.flowId, id)).orderBy(asc(schema.templateStages.position));
+
+/** What the flow builder would send back if nothing was touched. */
+async function graphOf(id: number): Promise<tpl.FlowGraph> {
+  const rows = await stagesOf(id);
+  return {
+    nodes: rows.map((r, i) => ({ id: r.key, name: r.name, track: r.track, stdDays: r.stdDays, skippable: r.skippable, repeatable: r.repeatable, maxRounds: r.maxRounds, isGate: r.isGate, gateRoles: r.gateRoles, isAcceptance: r.isAcceptance, x: i * 10, y: i * 20 })),
+    edges: rows.flatMap((r) => r.dependsOn.map((d) => ({ source: d, target: r.key }))),
+  };
+}
+const newBox = (id: string, over: Partial<tpl.GraphNode> = {}): tpl.GraphNode => ({ id, name: "Cover Review", track: "design", stdDays: 2, skippable: true, repeatable: false, maxRounds: null, isGate: false, gateRoles: [], isAcceptance: false, x: 0, y: 0, ...over });
 
 beforeEach(async () => {
   const d = drizzle(new PGlite(), { schema });
@@ -24,123 +35,146 @@ beforeEach(async () => {
   db = d as unknown as DB;
   await seedReference(db);
   await db.insert(schema.user).values({ id: "admin", name: "a", email: "a@x.test", role: "admin" });
+  flowId = (await db.select().from(schema.flows))[0].id;
 });
 
-const input = (over: Partial<tpl.NewStage> = {}): tpl.NewStage => ({
-  name: "Cover Review",
-  track: "design",
-  stdDays: 2,
-  skippable: true,
-  dependsOn: ["graphic"],
-  before: [],
-  ...over,
-});
-
-describe("template editing", () => {
-  it("only admin may edit", async () => {
-    await expect(tpl.addTemplateStage(db, incharge, input())).rejects.toThrow(/Admin only/);
-    await expect(tpl.deleteTemplateStage(db, incharge, 1)).rejects.toThrow(/Admin only/);
-    await expect(tpl.moveTemplateStage(db, incharge, 1, "down")).rejects.toThrow(/Admin only/);
+describe("saving a drawn flow", () => {
+  it("only admin may save", async () => {
+    await expect(tpl.saveFlowGraph(db, incharge, flowId, await graphOf(flowId))).rejects.toThrow(/Admin only/);
   });
 
-  it("adds a stage before the handover, linked and valid", async () => {
-    await tpl.addTemplateStage(db, admin, input());
-    const rows = await all();
+  it("round-trips an untouched drawing without changing the flow", async () => {
+    const before = await stagesOf(flowId);
+    await tpl.saveFlowGraph(db, admin, flowId, await graphOf(flowId));
+    const after = await stagesOf(flowId);
+    expect(after.map((r) => [r.key, r.dependsOn, r.stdDays, r.skippable])).toEqual(before.map((r) => [r.key, r.dependsOn, r.stdDays, r.skippable]));
+    expect(validateTemplate(after)).toEqual([]);
+  });
+
+  it("turns a new box and its arrows into a stage with dependencies", async () => {
+    const g = await graphOf(flowId);
+    g.nodes.push(newBox("tmp1"));
+    g.edges.push({ source: "dummy", target: "tmp1" }, { source: "tmp1", target: "handover" });
+    await tpl.saveFlowGraph(db, admin, flowId, g);
+    const rows = await stagesOf(flowId);
     const added = rows.find((r) => r.name === "Cover Review")!;
-    expect(added.dependsOn).toEqual(["graphic"]);
+    expect(added.key).toBe("cover_review");
+    expect(added.dependsOn).toEqual(["dummy"]);
     expect(added.skippable).toBe(true);
-    expect((await byKey("handover")).dependsOn).toContain(added.key); // default: must finish before handover
+    expect(rows.find((r) => r.key === "handover")!.dependsOn).toContain("cover_review");
     expect(rows[rows.length - 1].isAcceptance).toBe(true);
-    expect(rows.map((r) => r.position)).toEqual(rows.map((_, i) => i));
+    expect(added.posX).toBe(0);
+  });
+
+  it("rejects a loop", async () => {
+    const g = await graphOf(flowId);
+    g.edges.push({ source: "compose", target: "planning" });
+    await expect(tpl.saveFlowGraph(db, admin, flowId, g)).rejects.toThrow(/cycle/i);
+  });
+
+  it("rejects a box that does not lead to the handover", async () => {
+    const g = await graphOf(flowId);
+    g.nodes.push(newBox("tmp1"));
+    g.edges.push({ source: "planning", target: "tmp1" });
+    await expect(tpl.saveFlowGraph(db, admin, flowId, g)).rejects.toThrow(/must lead to the handover/);
+  });
+
+  it("requires exactly one handover and nothing after it", async () => {
+    const g = await graphOf(flowId);
+    const noHandover = { ...g, nodes: g.nodes.map((n) => ({ ...n, isAcceptance: false })) };
+    await expect(tpl.saveFlowGraph(db, admin, flowId, noHandover)).rejects.toThrow(/exactly one/);
+    const two = { ...g, nodes: [...g.nodes, newBox("tmp1", { isAcceptance: true })], edges: [...g.edges, { source: "planning", target: "tmp1" }] };
+    await expect(tpl.saveFlowGraph(db, admin, flowId, two)).rejects.toThrow(/exactly one/);
+    const after = { ...g, nodes: [...g.nodes, newBox("tmp1")], edges: [...g.edges, { source: "handover", target: "tmp1" }, { source: "tmp1", target: "handover" }] };
+    await expect(tpl.saveFlowGraph(db, admin, flowId, after)).rejects.toThrow();
+  });
+
+  it("validates box settings", async () => {
+    const g = await graphOf(flowId);
+    g.nodes.push(newBox("tmp1", { name: "  " }));
+    await expect(tpl.saveFlowGraph(db, admin, flowId, g)).rejects.toThrow(/needs a name/);
+    g.nodes[g.nodes.length - 1] = newBox("tmp1", { isGate: true, gateRoles: [] });
+    await expect(tpl.saveFlowGraph(db, admin, flowId, g)).rejects.toThrow(/who can approve/);
+  });
+
+  it("does not touch other flows", async () => {
+    const other = await tpl.createFlow(db, admin, { name: "Reprint", copyFrom: flowId });
+    const g = await graphOf(flowId);
+    g.nodes.push(newBox("tmp1"));
+    g.edges.push({ source: "dummy", target: "tmp1" }, { source: "tmp1", target: "handover" });
+    await tpl.saveFlowGraph(db, admin, flowId, g);
+    expect((await stagesOf(other.id)).length).toBe(g.nodes.length - 1);
+  });
+});
+
+describe("managing flows", () => {
+  it("creates a blank flow that is valid, and a copy", async () => {
+    const blank = await tpl.createFlow(db, admin, { name: "Quick flow" });
+    const rows = await stagesOf(blank.id);
+    expect(rows.map((r) => r.key)).toEqual(["start", "handover"]);
     expect(validateTemplate(rows)).toEqual([]);
+    const copy = await tpl.createFlow(db, admin, { name: "Copy", copyFrom: flowId });
+    expect((await stagesOf(copy.id)).length).toBe((await stagesOf(flowId)).length);
+    await expect(tpl.createFlow(db, admin, { name: "Copy" })).rejects.toThrow(/already exists/);
+    await expect(tpl.createFlow(db, incharge, { name: "Nope" })).rejects.toThrow(/Admin only/);
   });
 
-  it("can insert between two stages", async () => {
-    await tpl.addTemplateStage(db, admin, input({ name: "Extra check", dependsOn: ["compose"], before: ["proof_1"] }));
-    const extra = (await all()).find((r) => r.name === "Extra check")!;
-    expect((await byKey("proof_1")).dependsOn).toContain(extra.key);
+  it("switches the default and protects it and flows in use from deletion", async () => {
+    const f2 = await tpl.createFlow(db, admin, { name: "Second" });
+    await expect(tpl.deleteFlow(db, admin, flowId)).rejects.toThrow(/default/);
+    await tpl.setDefaultFlow(db, admin, f2.id);
+    expect((await db.select().from(schema.flows).where(eq(schema.flows.isDefault, true))).map((f) => f.id)).toEqual([f2.id]);
+    await db.insert(schema.user).values({ id: "ic", name: "ic", email: "ic@x.test", role: "rnd_incharge" });
+    const sec = (await db.select().from(schema.sections))[0].id;
+    await svc.createProject(db, incharge, { title: "Uses first", sectionId: sec, deadline: "2099-12-31", flowId });
+    await expect(tpl.deleteFlow(db, admin, flowId)).rejects.toThrow(/1 project/);
+    await tpl.setDefaultFlow(db, admin, flowId);
+    await tpl.deleteFlow(db, admin, f2.id);
+    expect((await db.select().from(schema.flows)).length).toBe(1);
   });
+});
 
-  it("new stages show up in new projects with back-scheduled deadlines", async () => {
-    await tpl.addTemplateStage(db, admin, input());
-    const { project } = await svc.createProject(db, admin, { title: "T", sectionId: 1, deadline: "2099-12-31" });
-    const stages = await db.select().from(schema.projectStages);
-    const cover = stages.find((s) => s.projectId === project.id && s.name === "Cover Review")!;
-    expect(cover.deadline).toBeTruthy();
-    expect(stages.filter((s) => s.projectId === project.id).length).toBe((await all()).length);
+describe("projects follow their flow", () => {
+  it("uses the chosen flow, and later edits do not change a running project", async () => {
+    await db.insert(schema.user).values({ id: "ic", name: "ic", email: "ic@x.test", role: "rnd_incharge" });
+    const sec = (await db.select().from(schema.sections))[0].id;
+    const quick = await tpl.createFlow(db, admin, { name: "Quick flow" });
+    const p = (await svc.createProject(db, incharge, { title: "Quick book", sectionId: sec, deadline: "2099-12-31", flowId: quick.id })).project;
+    expect(p.flowId).toBe(quick.id);
+    const st = await db.select().from(schema.projectStages).where(eq(schema.projectStages.projectId, p.id));
+    expect(st.map((s) => s.stageKey).sort()).toEqual(["handover", "start"]);
+
+    const g = await graphOf(quick.id);
+    g.nodes.push(newBox("tmp1"));
+    g.edges.push({ source: "start", target: "tmp1" }, { source: "tmp1", target: "handover" });
+    await tpl.saveFlowGraph(db, admin, quick.id, g);
+    const again = await db.select().from(schema.projectStages).where(eq(schema.projectStages.projectId, p.id));
+    expect(again.length).toBe(2);
+
+    const std = (await svc.createProject(db, incharge, { title: "Default book", sectionId: sec, deadline: "2099-12-31" })).project;
+    expect(std.flowId).toBe(flowId);
+    await expect(svc.createProject(db, incharge, { title: "x", sectionId: sec, deadline: "2099-12-31", flowId: 9999 })).rejects.toThrow(/Choose a flow/);
   });
+});
 
-  it("rejects bad input", async () => {
-    await expect(tpl.addTemplateStage(db, admin, input({ name: " " }))).rejects.toThrow(/name/);
-    await expect(tpl.addTemplateStage(db, admin, input({ stdDays: -1 }))).rejects.toThrow(/Days/);
-    await expect(tpl.addTemplateStage(db, admin, input({ dependsOn: ["nope"] }))).rejects.toThrow(/Unknown/);
-    await expect(tpl.addTemplateStage(db, admin, input({ dependsOn: ["graphic"], before: ["graphic"] }))).rejects.toThrow(/both/);
-  });
-
-  it("deleting a stage reconnects its neighbours", async () => {
-    const editing = await byKey("editing");
-    await tpl.deleteTemplateStage(db, admin, editing.id);
-    expect((await all()).find((r) => r.key === "editing")).toBeUndefined();
-    expect((await byKey("compose")).dependsOn).toEqual(["pmd_obs_2"]); // inherited editing's predecessor
-    expect(validateTemplate(await all())).toEqual([]);
-  });
-
-  it("adding then deleting a stage restores the original links (no redundant edges)", async () => {
-    const before = (await all()).map((r) => [r.key, r.dependsOn]);
-    await tpl.addTemplateStage(db, admin, input());
-    const added = (await all()).find((r) => r.name === "Cover Review")!;
-    await tpl.deleteTemplateStage(db, admin, added.id);
-    expect((await all()).map((r) => [r.key, r.dependsOn])).toEqual(before);
-  });
-
-  it("reduceDeps removes only implied dependencies", () => {
-    const out = tpl.reduceDeps([
-      { key: "a", dependsOn: [] },
-      { key: "b", dependsOn: ["a"] },
-      { key: "c", dependsOn: ["a", "b"] },
-      { key: "d", dependsOn: ["b", "x"] },
-    ]);
-    expect(out.map((r) => r.dependsOn)).toEqual([[], ["a"], ["b"], ["b", "x"]]);
-  });
-
-  it("handover stage cannot be deleted", async () => {
-    await expect(tpl.deleteTemplateStage(db, admin, (await byKey("handover")).id)).rejects.toThrow(/cannot be deleted/);
-  });
-
-  it("move swaps order and keeps numbering contiguous; edges do nothing", async () => {
-    const rows = await all();
-    await tpl.moveTemplateStage(db, admin, rows[1].id, "down");
-    const after = await all();
-    expect(after[2].id).toBe(rows[1].id);
-    expect(after.map((r) => r.position)).toEqual(after.map((_, i) => i));
-    await tpl.moveTemplateStage(db, admin, after[0].id, "up");
-    expect((await all())[0].id).toBe(after[0].id);
-  });
-
-  it("dependency edit refuses cycles and orphaning", async () => {
-    const planning = await byKey("planning");
-    await expect(tpl.setTemplateStageLinks(db, admin, planning.id, { dependsOn: ["handover"], track: "common", isGate: false, gateRoles: [] })).rejects.toThrow(/cycle/i);
-    // skipping trash_corr / trash_fpr would leave them with nothing after them
-    const fo = await byKey("final_output");
-    await expect(tpl.setTemplateStageLinks(db, admin, fo.id, { dependsOn: ["trash_check"], track: "common", isGate: false, gateRoles: [] })).rejects.toThrow(/must lead to the handover/);
-    // a stage cannot depend on itself
-    await expect(tpl.setTemplateStageLinks(db, admin, fo.id, { dependsOn: ["final_output"], track: "common", isGate: false, gateRoles: [] })).rejects.toThrow(/Invalid dependency/);
-  });
-
-  it("dependency edit works and gate needs approvers", async () => {
-    const s = await byKey("sh_obs");
-    await expect(tpl.setTemplateStageLinks(db, admin, s.id, { dependsOn: s.dependsOn, track: "design", isGate: true, gateRoles: [] })).rejects.toThrow(/who can approve/);
-    await tpl.setTemplateStageLinks(db, admin, s.id, { dependsOn: s.dependsOn, track: "design", isGate: true, gateRoles: ["section_head"] });
-    const after = await byKey("sh_obs");
-    expect(after.isGate).toBe(true);
-    expect(after.gateRoles).toEqual(["section_head"]);
-  });
-
-  it("an orphan stage nobody depends on is rejected by the validator", () => {
-    const err = tpl.checkTemplate([
-      { key: "a", name: "A", dependsOn: [], isAcceptance: false },
-      { key: "h", name: "H", dependsOn: [], isAcceptance: true },
-    ]);
-    expect(err).toMatch(/must lead to the handover/);
+describe("migration backfill", () => {
+  it("moves an existing single-template database onto a default flow", async () => {
+    const client = new PGlite();
+    const dir = path.join(process.cwd(), "drizzle");
+    const run = async (file: string) => {
+      for (const stmt of fs.readFileSync(path.join(dir, file), "utf8").split("--> statement-breakpoint")) if (stmt.trim()) await client.exec(stmt);
+    };
+    await run("0000_init.sql");
+    await client.exec(`INSERT INTO template_stages (key,name,track,position) VALUES ('a','A','common',0),('b','B','common',1)`);
+    await client.exec(`INSERT INTO sections (name) VALUES ('S')`);
+    await client.exec(`INSERT INTO projects (title,section_id,deadline) VALUES ('Old project',1,'2099-01-01')`);
+    await run("0001_flows.sql");
+    const flows = await client.query<{ id: number; name: string; is_default: boolean }>("SELECT * FROM flows");
+    expect(flows.rows).toHaveLength(1);
+    expect(flows.rows[0].is_default).toBe(true);
+    const ts = await client.query<{ flow_id: number }>("SELECT flow_id FROM template_stages");
+    expect(ts.rows.every((r) => r.flow_id === flows.rows[0].id)).toBe(true);
+    const pr = await client.query<{ flow_id: number }>("SELECT flow_id FROM projects");
+    expect(pr.rows[0].flow_id).toBe(flows.rows[0].id);
   });
 });

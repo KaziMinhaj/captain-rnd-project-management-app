@@ -92,9 +92,10 @@ export async function listProjects(actor: Actor): Promise<ProjectSummary[]> {
 export async function getProjectDetail(actor: Actor, id: number) {
   const db = await getDb();
   const [row] = await db
-    .select({ p: projects, section: sections.name, owner: user.name })
+    .select({ p: projects, section: sections.name, owner: user.name, flowName: schema.flows.name })
     .from(projects)
     .innerJoin(sections, eq(sections.id, projects.sectionId))
+    .innerJoin(schema.flows, eq(schema.flows.id, projects.flowId))
     .leftJoin(user, eq(user.id, projects.ownerId))
     .where(eq(projects.id, id));
   if (!row || !canViewProject(actor, { sectionId: row.p.sectionId, status: row.p.status as ProjectStatus })) return null;
@@ -174,7 +175,21 @@ export async function listUsers() {
     .from(user)
     .orderBy(asc(user.name));
 }
-export async function listTemplate() {
+export async function listFlows() {
   const db = await getDb();
-  return db.select().from(schema.templateStages).orderBy(asc(schema.templateStages.position));
+  const rows = await db.select().from(schema.flows).orderBy(asc(schema.flows.name));
+  const stages = await db.select({ flowId: schema.templateStages.flowId }).from(schema.templateStages);
+  const used = await db.select({ flowId: projects.flowId }).from(projects);
+  return rows.map((f) => ({
+    ...f,
+    stageCount: stages.filter((x) => x.flowId === f.id).length,
+    projectCount: used.filter((x) => x.flowId === f.id).length,
+  }));
+}
+export async function getFlow(id: number) {
+  const db = await getDb();
+  const [flow] = await db.select().from(schema.flows).where(eq(schema.flows.id, id));
+  if (!flow) return null;
+  const stages = await db.select().from(schema.templateStages).where(eq(schema.templateStages.flowId, id)).orderBy(asc(schema.templateStages.position));
+  return { flow, stages };
 }

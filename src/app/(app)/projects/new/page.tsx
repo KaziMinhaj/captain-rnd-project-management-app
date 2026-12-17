@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { requireUser } from "@/server/session";
-import { listSections, listUsers } from "@/server/queries";
+import { listFlows, listSections, listUsers } from "@/server/queries";
 import { canCreateProject } from "@/lib/permissions";
 import { createProjectAction } from "@/app/actions";
 import { Banner, PageHeader } from "@/components/status";
@@ -15,7 +15,8 @@ export default async function NewProject({ searchParams }: PageProps<"/projects/
   const u = await requireUser();
   if (!canCreateProject(u)) redirect("/");
   const q = await searchParams;
-  const [sections, users] = await Promise.all([listSections(), listUsers()]);
+  const [sections, users, flows] = await Promise.all([listSections(), listUsers(), listFlows()]);
+  const defaultFlow = flows.find((f) => f.isDefault) ?? flows[0];
   const mySection = u.role === "section_head" ? u.sectionId : null;
   const owners = users.filter((x) => x.active && x.role !== "production_manager");
   const today = new Date().toISOString().slice(0, 10);
@@ -57,6 +58,11 @@ export default async function NewProject({ searchParams }: PageProps<"/projects/
                 <Label htmlFor="ownerId">Responsible person</Label>
                 <FormSelect id="ownerId" name="ownerId" defaultValue="" placeholder="Not assigned yet" options={[{ value: "", label: "Not assigned yet" }, ...owners.map((o) => ({ value: o.id, label: o.name }))]} />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="flowId">Flow</Label>
+              <FormSelect id="flowId" name="flowId" required defaultValue={defaultFlow ? String(defaultFlow.id) : ""} placeholder="Choose a flow" options={flows.map((f) => ({ value: String(f.id), label: `${f.name} (${f.stageCount} steps)` }))} />
+              <p className="text-xs text-muted-foreground">The project will follow the steps of this flow.</p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="deadline">Final handover date</Label>

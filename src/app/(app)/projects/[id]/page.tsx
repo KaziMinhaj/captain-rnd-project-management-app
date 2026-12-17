@@ -6,7 +6,9 @@ import { diffDays, isComplete, readyStageKeys, remainingCriticalDays, riskLevel,
 import { acceptHandoverAction, addCommentAction, rejectHandoverAction, setOwnerAction, setProjectDeadlineAction } from "@/app/actions";
 import { Banner, RiskBadge, StatusPill, fmtDate, fmtDateTime } from "@/components/status";
 import { CurrentStage } from "@/components/stage-card";
-import { StageStepper } from "@/components/stage-stepper";
+import { StageStepper, stepState } from "@/components/stage-stepper";
+import { FlowDiagramLoader } from "@/components/flow-diagram-loader";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ActionDialog } from "@/components/action-dialog";
 import { FormSelect } from "@/components/form-select";
 import { Button } from "@/components/ui/button";
@@ -154,11 +156,40 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
             <CardHeader>
               <CardTitle>All steps</CardTitle>
               <CardDescription>
-                {done} of {stages.length} finished, in the order they are due.
+                {done} of {stages.length} finished · flow: {d.flowName}
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <StageStepper rows={stages} ready={readyKeys} canRestructure={canRestructure} back={back} today={today} />
+              <Tabs defaultValue="steps">
+                <TabsList>
+                  <TabsTrigger value="steps">Steps</TabsTrigger>
+                  <TabsTrigger value="diagram">Diagram</TabsTrigger>
+                </TabsList>
+                <TabsContent value="steps" className="pt-4">
+                  <StageStepper rows={stages} ready={readyKeys} canRestructure={canRestructure} back={back} today={today} />
+                </TabsContent>
+                <TabsContent value="diagram" className="pt-4">
+                  <FlowDiagramLoader
+                    stages={d.stages.map((x) => ({
+                      key: x.s.stageKey,
+                      name: x.s.name,
+                      track: x.s.track,
+                      dependsOn: x.s.dependsOn,
+                      stdDays: x.s.stdDays,
+                      isGate: x.s.isGate,
+                      gateRoles: x.s.gateRoles,
+                      isAcceptance: x.s.isAcceptance,
+                      skippable: x.s.skippable,
+                      repeatable: x.s.repeatable,
+                      maxRounds: x.s.maxRounds,
+                      posX: x.s.posX,
+                      posY: x.s.posY,
+                      state: stepState(x, readyKeys.has(x.s.stageKey)),
+                      detail: x.assignee ? `${x.assignee}${x.s.deadline ? ` · due ${fmtDate(x.s.deadline)}` : ""}` : x.s.deadline ? `Due ${fmtDate(x.s.deadline)}` : undefined,
+                    }))}
+                  />
+                </TabsContent>
+              </Tabs>
             </CardContent>
           </Card>
         </div>

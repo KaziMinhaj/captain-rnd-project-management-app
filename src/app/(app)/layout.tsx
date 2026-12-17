@@ -22,7 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ? [
         { href: "/admin/users", label: "Users", icon: "users" },
         { href: "/admin/sections", label: "Sections", icon: "sections" },
-        { href: "/admin/template", label: "Stages & settings", icon: "stages" },
+        { href: "/admin/flows", label: "Flows & settings", icon: "stages" },
       ]
     : [];
 

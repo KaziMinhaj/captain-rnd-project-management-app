@@ -18,6 +18,7 @@ export function FormSelect({
   id,
   required,
   size,
+  onValueChange,
 }: {
   name: string;
   options: Option[];
@@ -27,9 +28,10 @@ export function FormSelect({
   id?: string;
   required?: boolean;
   size?: "sm" | "default";
+  onValueChange?: (value: string) => void;
 }) {
   return (
-    <Select name={name} defaultValue={defaultValue ?? ""} items={options} required={required}>
+    <Select name={name} defaultValue={defaultValue ?? ""} items={options} required={required} onValueChange={onValueChange ? (v) => onValueChange(String(v ?? "")) : undefined}>
       <SelectTrigger id={id} size={size} className={cn("w-full", className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>

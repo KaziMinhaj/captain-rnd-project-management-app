@@ -7,10 +7,12 @@ export async function seedReference(db: DB) {
   const secs = await db.select().from(schema.sections).limit(1);
   if (secs.length === 0) await db.insert(schema.sections).values(DEFAULT_SECTIONS.map((name) => ({ name })));
 
-  const tpl = await db.select().from(schema.templateStages).limit(1);
-  if (tpl.length === 0) {
+  const fl = await db.select().from(schema.flows).limit(1);
+  if (fl.length === 0) {
+    const [flow] = await db.insert(schema.flows).values({ name: "Standard book flow", description: "The original R&D working flow", isDefault: true }).returning();
     await db.insert(schema.templateStages).values(
       DEFAULT_STAGES.map((s, i) => ({
+        flowId: flow.id,
         key: s.key,
         name: s.name,
         track: s.track,

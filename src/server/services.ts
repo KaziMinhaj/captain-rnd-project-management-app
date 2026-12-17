@@ -92,6 +92,8 @@ export interface NewProject {
   sectionId: number;
   ownerId?: string | null;
   deadline: string; // final handover date
+  /** Flow the project follows; the default flow when omitted. */
+  flowId?: number | null;
 }
 
 export async function createProject(db: DB, actor: Actor, input: NewProject) {
@@ -102,8 +104,13 @@ export async function createProject(db: DB, actor: Actor, input: NewProject) {
   const [sec] = await db.select().from(schema.sections).where(eq(schema.sections.id, input.sectionId));
   need(!!sec && sec.active, "Choose an active section");
 
-  const tpl = await db.select().from(templateStages).orderBy(asc(templateStages.position));
-  need(tpl.length > 0, "No stage template configured");
+  const flowRows = input.flowId
+    ? await db.select().from(schema.flows).where(eq(schema.flows.id, input.flowId))
+    : await db.select().from(schema.flows).where(eq(schema.flows.isDefault, true));
+  need(flowRows.length > 0, "Choose a flow for this project");
+  const flow = flowRows[0];
+  const tpl = await db.select().from(templateStages).where(eq(templateStages.flowId, flow.id)).orderBy(asc(templateStages.position));
+  need(tpl.length > 0, "This flow has no stages");
 
   return db.transaction(async (t) => {
     const tx = t as unknown as DB;
@@ -115,6 +122,7 @@ export async function createProject(db: DB, actor: Actor, input: NewProject) {
         priority: input.priority ?? "normal",
         description: trim(input.description),
         sectionId: input.sectionId,
+        flowId: flow.id,
         ownerId: input.ownerId ?? null,
         deadline: input.deadline,
         createdBy: actor.id,
@@ -139,6 +147,8 @@ export async function createProject(db: DB, actor: Actor, input: NewProject) {
         maxRounds: s.maxRounds,
         skippable: s.skippable,
         isAcceptance: s.isAcceptance,
+        posX: s.posX,
+        posY: s.posY,
         deadline: sched.deadlines[s.key],
       })),
     );

@@ -48,6 +48,7 @@ export async function createProjectAction(f: FormData) {
       sectionId: n(f, "sectionId"),
       ownerId: s(f, "ownerId") || null,
       deadline: s(f, "deadline"),
+      flowId: s(f, "flowId") ? n(f, "flowId") : null,
     });
     return `/projects/${r.project.id}${r.infeasible ? `?warn=${encodeURIComponent(`This date is tight: the earliest stage should already have started by ${r.startBy}.`)}` : ""}`;
   });
@@ -168,57 +169,39 @@ export async function deleteSectionAction(f: FormData) {
   await run("/admin/sections", (db, u) => svc.deleteSection(db, u, n(f, "id")));
 }
 
-export async function updateTemplateStageAction(f: FormData) {
-  await run("/admin/template", async (db, u) => {
-    adminOnly(u);
-    const maxRounds = s(f, "maxRounds");
-    const stdDays = n(f, "stdDays");
-    if (!Number.isInteger(stdDays) || stdDays < 0 || stdDays > 365) throw new AppError("Days must be a whole number from 0 to 365");
-    await db
-      .update(schema.templateStages)
-      .set({
-        name: s(f, "name") || undefined,
-        stdDays,
-        skippable: f.get("skippable") === "on",
-        repeatable: f.get("repeatable") === "on",
-        maxRounds: maxRounds ? Math.max(1, Number(maxRounds)) : null,
-      })
-      .where(eq(schema.templateStages.id, n(f, "id")));
+/** Called by the flow builder; returns the problem instead of redirecting so the drawing is kept. */
+export async function saveFlowAction(flowId: number, graph: tpl.FlowGraph): Promise<{ ok: true } | { ok: false; error: string }> {
+  const u = await requireUser();
+  const db = await getDb();
+  try {
+    await tpl.saveFlowGraph(db, u, flowId, graph);
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, error: e.message };
+    throw e;
+  }
+  revalidatePath("/admin/flows");
+  revalidatePath(`/admin/flows/${flowId}`);
+  return { ok: true };
+}
+export async function createFlowAction(f: FormData) {
+  await run("/admin/flows", async (db, u) => {
+    const copy = s(f, "copyFrom");
+    const flow = await tpl.createFlow(db, u, { name: s(f, "name"), description: s(f, "description"), copyFrom: copy ? Number(copy) : null });
+    return `/admin/flows/${flow.id}`;
   });
 }
-const all = (f: FormData, k: string) => f.getAll(k).map(String).filter(Boolean);
-
-export async function addTemplateStageAction(f: FormData) {
-  await run("/admin/template", (db, u) =>
-    tpl.addTemplateStage(db, u, {
-      name: s(f, "name"),
-      track: s(f, "track") || "common",
-      stdDays: n(f, "stdDays"),
-      skippable: f.get("skippable") === "on",
-      dependsOn: all(f, "dependsOn"),
-      before: all(f, "before"),
-    }),
-  );
+export async function renameFlowAction(f: FormData) {
+  await run("/admin/flows", (db, u) => tpl.renameFlow(db, u, n(f, "id"), s(f, "name"), s(f, "description")));
 }
-export async function deleteTemplateStageAction(f: FormData) {
-  await run("/admin/template", (db, u) => tpl.deleteTemplateStage(db, u, n(f, "id")));
+export async function setDefaultFlowAction(f: FormData) {
+  await run("/admin/flows", (db, u) => tpl.setDefaultFlow(db, u, n(f, "id")));
 }
-export async function moveTemplateStageAction(f: FormData) {
-  await run(`/admin/template#stage-${n(f, "id")}`, (db, u) => tpl.moveTemplateStage(db, u, n(f, "id"), s(f, "dir") === "up" ? "up" : "down"));
-}
-export async function setTemplateLinksAction(f: FormData) {
-  await run(`/admin/template#stage-${n(f, "id")}`, (db, u) =>
-    tpl.setTemplateStageLinks(db, u, n(f, "id"), {
-      dependsOn: all(f, "dependsOn"),
-      track: s(f, "track"),
-      isGate: f.get("isGate") === "on",
-      gateRoles: all(f, "gateRoles"),
-    }),
-  );
+export async function deleteFlowAction(f: FormData) {
+  await run("/admin/flows", (db, u) => tpl.deleteFlow(db, u, n(f, "id")));
 }
 
 export async function updateSettingsAction(f: FormData) {
-  await run("/admin/template", async (db, u) => {
+  await run("/admin/flows", async (db, u) => {
     adminOnly(u);
     const days = n(f, "stuckDays");
     if (!Number.isInteger(days) || days < 1) throw new AppError("Stuck threshold must be at least 1 day");

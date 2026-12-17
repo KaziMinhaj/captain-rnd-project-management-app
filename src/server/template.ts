@@ -1,11 +1,11 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import { schema } from "@/db";
 import { ROLES, type Actor } from "@/lib/permissions";
 import { validateTemplate } from "@/lib/workflow";
 import { AppError } from "./services";
 
-const { templateStages } = schema;
+const { templateStages, flows, projects } = schema;
 type Row = typeof templateStages.$inferSelect;
 
 const TRACKS = ["common", "text", "design"];
@@ -54,14 +54,6 @@ export function reduceDeps<T extends { key: string; dependsOn: string[] }>(rows:
   }));
 }
 
-const load = (db: DB) => db.select().from(templateStages).orderBy(asc(templateStages.position));
-
-async function renumber(db: DB, ordered: Row[]) {
-  for (let i = 0; i < ordered.length; i++) {
-    if (ordered[i].position !== i) await db.update(templateStages).set({ position: i }).where(eq(templateStages.id, ordered[i].id));
-  }
-}
-
 function slug(name: string, taken: Set<string>) {
   const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30) || "stage";
   let k = base;
@@ -69,105 +61,164 @@ function slug(name: string, taken: Set<string>) {
   return k;
 }
 
-export interface NewStage {
+export interface GraphNode {
+  /** Existing stage key, or a temporary client id for a new box. */
+  id: string;
   name: string;
   track: string;
   stdDays: number;
   skippable: boolean;
-  dependsOn: string[];
-  /** Stages that may only start after this one. Empty = it must finish before the handover. */
-  before: string[];
+  repeatable: boolean;
+  maxRounds: number | null;
+  isGate: boolean;
+  gateRoles: string[];
+  isAcceptance: boolean;
+  x: number;
+  y: number;
+}
+export interface GraphEdge {
+  source: string;
+  target: string;
 }
 
-export async function addTemplateStage(db: DB, actor: Actor, input: NewStage) {
+export interface FlowGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+/** Orders nodes so every stage comes after the stages it depends on. */
+function topo(keys: string[], deps: Map<string, string[]>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (k: string) => {
+    if (seen.has(k)) return;
+    seen.add(k);
+    for (const d of deps.get(k) ?? []) visit(d);
+    out.push(k);
+  };
+  keys.forEach(visit);
+  return out;
+}
+
+/** Saves the drawn flow: boxes become stages, arrows become dependencies. */
+export async function saveFlowGraph(db: DB, actor: Actor, flowId: number, graph: FlowGraph) {
+  admin(actor);
+  const [flow] = await db.select().from(flows).where(eq(flows.id, flowId));
+  need(!!flow, "Flow not found");
+  const { nodes, edges } = graph;
+  need(nodes.length > 0, "A flow needs at least one stage");
+  const ids = new Set(nodes.map((n) => n.id));
+  need(ids.size === nodes.length, "Duplicate box ids");
+
+  const existing = await db.select().from(templateStages).where(eq(templateStages.flowId, flowId));
+  const oldKeys = new Set(existing.map((r) => r.key));
+  const taken = new Set<string>(nodes.filter((n) => oldKeys.has(n.id)).map((n) => n.id));
+  const keyOf = new Map<string, string>();
+  for (const n of nodes) {
+    const name = n.name.trim();
+    need(name.length > 0, "Every box needs a name");
+    need(TRACKS.includes(n.track), "Unknown track");
+    need(Number.isInteger(n.stdDays) && n.stdDays >= 0 && n.stdDays <= 365, `"${name}": days must be a whole number from 0 to 365`);
+    need(n.gateRoles.every((r) => (ROLES as readonly string[]).includes(r)), "Unknown role");
+    need(!n.isGate || n.isAcceptance || n.gateRoles.length > 0, `"${name}": choose who can approve this sign-off`);
+    need(n.maxRounds === null || (Number.isInteger(n.maxRounds) && n.maxRounds >= 1), `"${name}": max rounds must be 1 or more`);
+    if (oldKeys.has(n.id)) keyOf.set(n.id, n.id);
+    else {
+      const k = slug(name, taken);
+      taken.add(k);
+      keyOf.set(n.id, k);
+    }
+  }
+  const deps = new Map<string, string[]>();
+  for (const e of edges) {
+    need(ids.has(e.source) && ids.has(e.target), "An arrow points to a missing box");
+    need(e.source !== e.target, "A box cannot lead to itself");
+    const t = keyOf.get(e.target)!;
+    const sKey = keyOf.get(e.source)!;
+    const cur = deps.get(t) ?? [];
+    if (!cur.includes(sKey)) deps.set(t, [...cur, sKey]);
+  }
+  const order = topo(nodes.map((n) => keyOf.get(n.id)!), deps);
+  const draft = nodes.map((n) => {
+    const key = keyOf.get(n.id)!;
+    return {
+      key,
+      name: n.name.trim(),
+      track: n.track,
+      position: order.indexOf(key),
+      dependsOn: deps.get(key) ?? [],
+      stdDays: n.stdDays,
+      isGate: n.isAcceptance ? false : n.isGate,
+      gateRoles: n.isGate && !n.isAcceptance ? n.gateRoles : [],
+      repeatable: n.isAcceptance ? false : n.repeatable,
+      maxRounds: n.repeatable && !n.isAcceptance ? n.maxRounds : null,
+      skippable: n.isAcceptance ? false : n.skippable,
+      isAcceptance: n.isAcceptance,
+      posX: Math.round(n.x),
+      posY: Math.round(n.y),
+    };
+  });
+  const err = checkTemplate(draft);
+  if (err) throw new AppError(err);
+  const handover = draft.find((d) => d.isAcceptance)!;
+  need(!edges.some((e) => keyOf.get(e.source) === handover.key), "The handover stage must be the last one: nothing can come after it");
+
+  await db.transaction(async (t) => {
+    const tx = t as unknown as DB;
+    await tx.delete(templateStages).where(eq(templateStages.flowId, flowId));
+    await tx.insert(templateStages).values(draft.map((d) => ({ ...d, flowId })));
+  });
+}
+
+export async function createFlow(db: DB, actor: Actor, input: { name: string; description?: string; copyFrom?: number | null }) {
   admin(actor);
   const name = input.name.trim();
-  need(name.length > 0, "Stage name is required");
-  need(TRACKS.includes(input.track), "Unknown track");
-  need(Number.isInteger(input.stdDays) && input.stdDays >= 0 && input.stdDays <= 365, "Days must be a whole number from 0 to 365");
-  const rows = await load(db);
-  const keys = new Set(rows.map((r) => r.key));
-  for (const k of [...input.dependsOn, ...input.before]) need(keys.has(k), "Unknown stage selected");
-  need(!input.dependsOn.some((k) => input.before.includes(k)), "A stage cannot be both before and after the new one");
-
-  const acc = rows.find((r) => r.isAcceptance)!;
-  const before = input.before.length ? input.before : [acc.key];
-  const key = slug(name, keys);
-  const draft = rows.map((r) => ({ ...r, dependsOn: before.includes(r.key) ? [...r.dependsOn, key] : r.dependsOn }));
-  const dependsOn = input.dependsOn.length ? input.dependsOn : [];
-  draft.push({ id: -1, key, name, track: input.track, position: 0, dependsOn, stdDays: input.stdDays, isGate: false, gateRoles: [], repeatable: false, maxRounds: null, skippable: input.skippable, isAcceptance: false });
-  const err = checkTemplate(draft);
-  if (err) throw new AppError(err);
-
-  // keep the handover stage last: insert just before it
-  const at = rows.findIndex((r) => r.isAcceptance);
-  await db.transaction(async (t) => {
+  need(name.length > 0, "Flow name is required");
+  const [dup] = await db.select().from(flows).where(eq(flows.name, name));
+  need(!dup, "A flow with this name already exists");
+  return db.transaction(async (t) => {
     const tx = t as unknown as DB;
-    const [created] = await tx.insert(templateStages).values({ key, name, track: input.track, position: rows.length, dependsOn, stdDays: input.stdDays, skippable: input.skippable }).returning();
-    for (const r of rows) {
-      if (before.includes(r.key)) await tx.update(templateStages).set({ dependsOn: [...r.dependsOn, key] }).where(eq(templateStages.id, r.id));
+    const any = await tx.select().from(flows).limit(1);
+    const [f] = await tx.insert(flows).values({ name, description: (input.description ?? "").trim(), isDefault: any.length === 0 }).returning();
+    if (input.copyFrom) {
+      const src = await tx.select().from(templateStages).where(eq(templateStages.flowId, input.copyFrom)).orderBy(asc(templateStages.position));
+      need(src.length > 0, "The flow to copy was not found");
+      await tx.insert(templateStages).values(src.map((r) => ({ ...r, id: undefined, flowId: f.id })));
+    } else {
+      await tx.insert(templateStages).values([
+        { flowId: f.id, key: "start", name: "First step", track: "common", position: 0, dependsOn: [], stdDays: 3, posX: 0, posY: 0 },
+        { flowId: f.id, key: "handover", name: "Production Departments Handover", track: "common", position: 1, dependsOn: ["start"], stdDays: 1, isAcceptance: true, posX: 0, posY: 160 },
+      ]);
     }
-    const ordered = [...rows.slice(0, at), created, ...rows.slice(at)];
-    await renumber(tx, ordered);
+    return f;
   });
 }
 
-export async function deleteTemplateStage(db: DB, actor: Actor, id: number) {
+export async function renameFlow(db: DB, actor: Actor, id: number, name: string, description: string) {
   admin(actor);
-  const rows = await load(db);
-  const target = rows.find((r) => r.id === id);
-  need(!!target, "Stage not found");
-  need(!target!.isAcceptance, "The handover stage cannot be deleted");
-  // Stages after the deleted one inherit its predecessors so the flow stays connected.
-  const draft = reduceDeps(
-    rows
-      .filter((r) => r.id !== id)
-      .map((r) => (r.dependsOn.includes(target!.key) ? { ...r, dependsOn: [...new Set([...r.dependsOn.filter((d) => d !== target!.key), ...target!.dependsOn])] } : r)),
-  );
-  const err = checkTemplate(draft);
-  if (err) throw new AppError(err);
+  need(name.trim().length > 0, "Flow name is required");
+  const [dup] = await db.select().from(flows).where(eq(flows.name, name.trim()));
+  need(!dup || dup.id === id, "A flow with this name already exists");
+  await db.update(flows).set({ name: name.trim(), description: description.trim() }).where(eq(flows.id, id));
+}
+
+export async function setDefaultFlow(db: DB, actor: Actor, id: number) {
+  admin(actor);
+  const [f] = await db.select().from(flows).where(eq(flows.id, id));
+  need(!!f, "Flow not found");
   await db.transaction(async (t) => {
     const tx = t as unknown as DB;
-    for (const r of draft) {
-      const old = rows.find((x) => x.id === r.id)!;
-      if (old.dependsOn.length !== r.dependsOn.length || old.dependsOn.some((d, i) => d !== r.dependsOn[i])) {
-        await tx.update(templateStages).set({ dependsOn: r.dependsOn }).where(eq(templateStages.id, r.id));
-      }
-    }
-    await tx.delete(templateStages).where(eq(templateStages.id, id));
-    await renumber(tx, draft);
+    await tx.update(flows).set({ isDefault: false });
+    await tx.update(flows).set({ isDefault: true }).where(eq(flows.id, id));
   });
 }
 
-export async function moveTemplateStage(db: DB, actor: Actor, id: number, dir: "up" | "down") {
+export async function deleteFlow(db: DB, actor: Actor, id: number) {
   admin(actor);
-  const rows = await load(db);
-  const i = rows.findIndex((r) => r.id === id);
-  need(i >= 0, "Stage not found");
-  const j = dir === "up" ? i - 1 : i + 1;
-  if (j < 0 || j >= rows.length) return;
-  [rows[i], rows[j]] = [rows[j], rows[i]];
-  await renumber(db, rows);
-}
-
-export async function setTemplateStageLinks(
-  db: DB,
-  actor: Actor,
-  id: number,
-  patch: { dependsOn: string[]; track: string; isGate: boolean; gateRoles: string[] },
-) {
-  admin(actor);
-  const rows = await load(db);
-  const target = rows.find((r) => r.id === id);
-  need(!!target, "Stage not found");
-  need(TRACKS.includes(patch.track), "Unknown track");
-  need(patch.gateRoles.every((r) => (ROLES as readonly string[]).includes(r)), "Unknown role");
-  const keys = new Set(rows.map((r) => r.key));
-  need(patch.dependsOn.every((k) => keys.has(k) && k !== target!.key), "Invalid dependency");
-  const isGate = target!.isAcceptance ? false : patch.isGate;
-  need(!isGate || patch.gateRoles.length > 0, "Choose who can approve a sign-off stage");
-  const draft = rows.map((r) => (r.id === id ? { ...r, dependsOn: patch.dependsOn } : r));
-  const err = checkTemplate(draft);
-  if (err) throw new AppError(err);
-  await db.update(templateStages).set({ dependsOn: patch.dependsOn, track: patch.track, isGate, gateRoles: isGate ? patch.gateRoles : [] }).where(eq(templateStages.id, id));
+  const [f] = await db.select().from(flows).where(eq(flows.id, id));
+  need(!!f, "Flow not found");
+  need(!f.isDefault, "The default flow cannot be deleted. Make another flow the default first");
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(projects).where(eq(projects.flowId, id));
+  need(n === 0, `${n} project(s) use this flow, so it cannot be deleted`);
+  await db.delete(flows).where(eq(flows.id, id));
 }
