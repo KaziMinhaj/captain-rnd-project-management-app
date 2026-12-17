@@ -1,7 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import { AlertCircle, Layers } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export default function LoginPage() {
   const [error, setError] = useState("");
@@ -22,22 +28,42 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-6">
-      <p className="text-xs font-medium uppercase tracking-widest text-accent">Research &amp; Development</p>
-      <h1 className="mt-1 text-3xl font-semibold">Project Tracker</h1>
-      <p className="mt-2 text-sm text-muted">Sign in with the account your administrator created for you.</p>
-      <form onSubmit={onSubmit} className="card mt-8 space-y-4 p-5">
-        <div>
-          <label className="label" htmlFor="email">Email</label>
-          <input id="email" name="email" type="email" required autoComplete="username" className="input" />
+    <main className="flex min-h-screen items-center justify-center bg-muted/40 p-6">
+      <div className="w-full max-w-sm space-y-6">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <div className="flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Layers className="size-5" />
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight">R&amp;D Project Tracker</h1>
         </div>
-        <div>
-          <label className="label" htmlFor="password">Password</label>
-          <input id="password" name="password" type="password" required autoComplete="current-password" className="input" />
-        </div>
-        {error && <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-        <button className="btn w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
-      </form>
+        <Card>
+          <CardHeader>
+            <CardTitle>Sign in</CardTitle>
+            <CardDescription>Use the account your administrator created for you.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={onSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="email">Email</Label>
+                <Input id="email" name="email" type="email" required autoComplete="username" />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="password">Password</Label>
+                <Input id="password" name="password" type="password" required autoComplete="current-password" />
+              </div>
+              {error && (
+                <Alert variant="destructive" role="alert">
+                  <AlertCircle />
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
+              <Button type="submit" className="w-full" disabled={busy}>
+                {busy ? "Signing in…" : "Sign in"}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
     </main>
   );
 }

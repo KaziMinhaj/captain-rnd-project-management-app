@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp, GitBranch, Plus, Trash2 } from "lucide-react";
 import { getStuckDays, listTemplate } from "@/server/queries";
 import {
   addTemplateStageAction,
@@ -7,29 +8,25 @@ import {
   updateSettingsAction,
   updateTemplateStageAction,
 } from "@/app/actions";
-import { Banner } from "@/components/ui";
+import { ActionDialog } from "@/components/action-dialog";
+import { CheckList } from "@/components/check-list";
+import { FormSelect } from "@/components/form-select";
+import { Banner, PageHeader, Tag } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ROLES, ROLE_LABELS } from "@/lib/permissions";
 
 type Stage = Awaited<ReturnType<typeof listTemplate>>[number];
 
 const trackName: Record<string, string> = { common: "Shared", text: "Text track", design: "Design track" };
-const COLS = "grid grid-cols-[minmax(15rem,1fr)_6.5rem_5rem_5.5rem_6rem_5.5rem_4.5rem] items-center gap-3";
-const gateRoleOptions = ROLES.filter((r) => r !== "production_manager" && r !== "executive" && r !== "senior_executive");
+const trackOptions = Object.entries(trackName).map(([value, label]) => ({ value, label }));
+const COLS = "md:grid md:grid-cols-[minmax(14rem,1fr)_6.5rem_5.5rem_5.5rem_6rem_5.5rem_4.5rem] md:items-center md:gap-3";
+const gateRoleOptions = ROLES.filter((r) => r === "admin" || r === "rnd_incharge" || r === "section_head");
 
-function StageChecklist({ stages, name, checked, exclude }: { stages: Stage[]; name: string; checked?: string[]; exclude?: string }) {
-  return (
-    <div className="max-h-44 overflow-y-auto rounded-md border border-line bg-white p-2 text-sm">
-      {stages
-        .filter((x) => x.key !== exclude)
-        .map((x) => (
-          <label key={x.id} className="flex items-center gap-2 py-0.5">
-            <input type="checkbox" name={name} value={x.key} defaultChecked={checked?.includes(x.key)} />
-            <span>{x.name}</span>
-          </label>
-        ))}
-    </div>
-  );
-}
+const asItems = (stages: Stage[], exclude?: string) => stages.filter((x) => x.key !== exclude).map((x) => ({ value: x.key, label: x.name }));
 
 export default async function TemplateAdmin({ searchParams }: PageProps<"/admin/template">) {
   const q = await searchParams;
@@ -37,138 +34,163 @@ export default async function TemplateAdmin({ searchParams }: PageProps<"/admin/
   const nameOf = (k: string) => stages.find((x) => x.key === k)?.name ?? k;
 
   return (
-    <div className="max-w-6xl">
-      <h1 className="text-3xl font-semibold">Stages &amp; settings</h1>
-      <p className="mt-1 text-sm text-muted">
-        Changes here apply to <b>new projects</b>. Projects already running keep the stages they started with.
-      </p>
-      <div className="mt-5" />
+    <div className="max-w-6xl space-y-6">
+      <PageHeader title="Stages & settings" description={<>Changes here apply to <b>new projects</b>. Projects already running keep the stages they started with.</>}>
+        <ActionDialog trigger={<><Plus /> Add stage</>} triggerVariant="default" triggerSize="default" title="Add a stage" description="Choose where it fits in the flow." action={addTemplateStageAction} submitLabel="Add stage" contentClassName="sm:max-w-2xl">
+          <div className="space-y-2">
+            <Label htmlFor="new-name">Stage name</Label>
+            <Input id="new-name" name="name" required placeholder="e.g. Cover Review" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="new-track">Track</Label>
+              <FormSelect id="new-track" name="track" defaultValue="common" options={trackOptions} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="new-days">Standard days</Label>
+              <Input id="new-days" name="stdDays" type="number" min={0} max={365} defaultValue={2} />
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label>Starts after</Label>
+              <CheckList name="dependsOn" items={asItems(stages)} />
+            </div>
+            <div className="space-y-2">
+              <Label>Must finish before</Label>
+              <CheckList name="before" items={asItems(stages)} />
+              <p className="text-xs text-muted-foreground">Leave empty to finish before the handover.</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Checkbox id="new-skip" name="skippable" />
+            <Label htmlFor="new-skip" className="font-normal">
+              Can be skipped by Admin / R&amp;D In-charge
+            </Label>
+          </div>
+        </ActionDialog>
+      </PageHeader>
       <Banner error={typeof q.error === "string" ? q.error : undefined} />
 
-      <form action={updateSettingsAction} className="card mb-6 flex flex-wrap items-end gap-3 p-4">
-        <div>
-          <label className="label" htmlFor="stuckDays">Mark a stage as “stuck” after (days)</label>
-          <input id="stuckDays" name="stuckDays" type="number" min={1} defaultValue={stuck} className="input w-32" />
-        </div>
-        <button className="btn">Save</button>
-      </form>
+      <Card>
+        <CardHeader>
+          <CardTitle>Stuck threshold</CardTitle>
+          <CardDescription>A stage is marked “stuck” when it has been with the same person this long.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form action={updateSettingsAction} className="flex items-end gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="stuckDays">Days</Label>
+              <Input id="stuckDays" name="stuckDays" type="number" min={1} defaultValue={stuck} className="w-28" />
+            </div>
+            <Button type="submit">Save</Button>
+          </form>
+        </CardContent>
+      </Card>
 
-      <details className="card mb-6 p-4">
-        <summary className="cursor-pointer text-sm font-semibold text-accent">Add a new stage</summary>
-        <form action={addTemplateStageAction} className="mt-4 grid gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label className="label" htmlFor="new-name">Stage name</label>
-            <input id="new-name" name="name" required className="input" placeholder="e.g. Cover Review" />
-          </div>
-          <div>
-            <label className="label" htmlFor="new-track">Track</label>
-            <select id="new-track" name="track" defaultValue="common" className="input">
-              {Object.entries(trackName).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="new-days">Standard days</label>
-            <input id="new-days" name="stdDays" type="number" min={0} max={365} defaultValue={2} className="input" />
-          </div>
-          <div>
-            <p className="label">Starts after (tick all that apply)</p>
-            <StageChecklist stages={stages} name="dependsOn" />
-          </div>
-          <div>
-            <p className="label">Must finish before (leave empty = before handover)</p>
-            <StageChecklist stages={stages} name="before" />
-          </div>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" name="skippable" /> Can be skipped by Admin / R&amp;D In-charge</label>
-          <button className="btn sm:w-fit">Add stage</button>
-        </form>
-      </details>
-
-      <div className="card overflow-x-auto">
-        <div className="min-w-[58rem]">
-          <div className={`${COLS} border-b border-line px-3 py-2 text-xs font-medium uppercase tracking-wide text-muted`}>
-            <span>Stage</span>
-            <span>Track</span>
-            <span>Std days</span>
-            <span>Skippable</span>
-            <span>Repeatable</span>
-            <span>Round limit</span>
-            <span />
-          </div>
-          <ul className="divide-y divide-line">
-            {stages.map((s, i) => (
-              <li key={s.id} id={`stage-${s.id}`} className="py-1">
-                <form action={updateTemplateStageAction} className={`${COLS} px-3 py-2`}>
-                  <input type="hidden" name="id" value={s.id} />
-                  <div>
-                    <input name="name" defaultValue={s.name} aria-label="Stage name" className="input py-1" />
-                    {(s.isGate || s.isAcceptance) && <span className="text-xs text-muted">{s.isAcceptance ? "Production acceptance" : "Sign-off"}</span>}
-                  </div>
-                  <span className="text-sm text-muted">{trackName[s.track]}</span>
-                  <input name="stdDays" type="number" min={0} max={365} defaultValue={s.stdDays} aria-label={`${s.name} standard days`} className="input py-1" />
-                  <label className="pl-3"><input type="checkbox" name="skippable" defaultChecked={s.skippable} disabled={s.isAcceptance} aria-label={`${s.name} skippable`} /></label>
-                  <label className="pl-3"><input type="checkbox" name="repeatable" defaultChecked={s.repeatable} aria-label={`${s.name} repeatable`} /></label>
-                  <input name="maxRounds" type="number" min={1} defaultValue={s.maxRounds ?? ""} placeholder="none" aria-label={`${s.name} round limit`} className="input py-1" />
-                  <button className="btn-ghost">Save</button>
-                </form>
-
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 pb-2 text-xs">
-                  <span className="text-muted">After: {s.dependsOn.length ? s.dependsOn.map(nameOf).join(", ") : "nothing (starts the project)"}</span>
-                  <span className="ml-auto flex items-center gap-2">
-                    <form action={moveTemplateStageAction}>
-                      <input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="up" />
-                      <button className="text-accent hover:underline disabled:text-stone-300 disabled:no-underline" disabled={i === 0} aria-label={`Move ${s.name} up`}>↑ Up</button>
-                    </form>
-                    <form action={moveTemplateStageAction}>
-                      <input type="hidden" name="id" value={s.id} /><input type="hidden" name="dir" value="down" />
-                      <button className="text-accent hover:underline disabled:text-stone-300 disabled:no-underline" disabled={i === stages.length - 1} aria-label={`Move ${s.name} down`}>↓ Down</button>
-                    </form>
-                    {!s.isAcceptance && (
-                      <form action={deleteTemplateStageAction}>
-                        <input type="hidden" name="id" value={s.id} />
-                        <button className="text-red-700 hover:underline" aria-label={`Delete ${s.name}`}>Delete</button>
-                      </form>
-                    )}
-                  </span>
-                </div>
-
-                <details className="px-3 pb-2">
-                  <summary className="cursor-pointer text-xs font-medium text-accent">Edit order, track and sign-off</summary>
-                  <form action={setTemplateLinksAction} className="mt-2 grid gap-3 rounded-lg bg-stone-50 p-3 sm:grid-cols-2">
-                    <input type="hidden" name="id" value={s.id} />
-                    <div>
-                      <p className="label">Starts after</p>
-                      <StageChecklist stages={stages} name="dependsOn" checked={s.dependsOn} exclude={s.key} />
-                    </div>
-                    <div className="space-y-3">
-                      <div>
-                        <label className="label" htmlFor={`track-${s.id}`}>Track</label>
-                        <select id={`track-${s.id}`} name="track" defaultValue={s.track} className="input">
-                          {Object.entries(trackName).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                        </select>
+      <Card>
+        <CardHeader>
+          <CardTitle>Stages</CardTitle>
+          <CardDescription>{stages.length} stages in the default flow.</CardDescription>
+        </CardHeader>
+        <CardContent className="px-0">
+          <div className="overflow-x-auto">
+            <div className="min-w-[56rem]">
+              <div className={`${COLS} hidden border-y bg-muted/40 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground`}>
+                <span>Stage</span>
+                <span>Track</span>
+                <span>Std days</span>
+                <span>Skippable</span>
+                <span>Repeatable</span>
+                <span>Round limit</span>
+                <span />
+              </div>
+              <ul className="divide-y border-t">
+                {stages.map((s, i) => (
+                  <li key={s.id} id={`stage-${s.id}`} className="scroll-mt-20 px-4 py-3">
+                    <form action={updateTemplateStageAction} className={COLS}>
+                      <input type="hidden" name="id" value={s.id} />
+                      <div className="space-y-1">
+                        <Input name="name" defaultValue={s.name} aria-label="Stage name" />
+                        {(s.isGate || s.isAcceptance) && <Tag tone="violet">{s.isAcceptance ? "Production acceptance" : "Sign-off"}</Tag>}
                       </div>
-                      {!s.isAcceptance && (
-                        <>
-                          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="isGate" defaultChecked={s.isGate} /> Sign-off stage (needs approval)</label>
-                          <div>
-                            <p className="label">Who can approve</p>
-                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                              {gateRoleOptions.map((r) => (
-                                <label key={r} className="flex items-center gap-1"><input type="checkbox" name="gateRoles" value={r} defaultChecked={s.gateRoles.includes(r)} /> {ROLE_LABELS[r]}</label>
-                              ))}
+                      <span className="text-sm text-muted-foreground">{trackName[s.track]}</span>
+                      <Input name="stdDays" type="number" min={0} max={365} defaultValue={s.stdDays} aria-label={`${s.name} standard days`} />
+                      <label className="flex items-center gap-2 pl-3 text-sm md:pl-4">
+                        <Checkbox name="skippable" defaultChecked={s.skippable} disabled={s.isAcceptance} aria-label={`${s.name} skippable`} />
+                        <span className="md:hidden">Skippable</span>
+                      </label>
+                      <label className="flex items-center gap-2 pl-3 text-sm md:pl-4">
+                        <Checkbox name="repeatable" defaultChecked={s.repeatable} aria-label={`${s.name} repeatable`} />
+                        <span className="md:hidden">Repeatable</span>
+                      </label>
+                      <Input name="maxRounds" type="number" min={1} defaultValue={s.maxRounds ?? ""} placeholder="none" aria-label={`${s.name} round limit`} />
+                      <Button type="submit" variant="outline" size="sm">
+                        Save
+                      </Button>
+                    </form>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                      <span>After: {s.dependsOn.length ? s.dependsOn.map(nameOf).join(", ") : "nothing (starts the project)"}</span>
+                      <span className="ml-auto flex items-center gap-1">
+                        <ActionDialog trigger={<><GitBranch /> Order &amp; sign-off</>} title={`Edit “${s.name}”`} description="Change what it starts after, its track, and whether it needs a sign-off." action={setTemplateLinksAction} submitLabel="Save changes" contentClassName="sm:max-w-2xl">
+                          <input type="hidden" name="id" value={s.id} />
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                              <Label>Starts after</Label>
+                              <CheckList name="dependsOn" items={asItems(stages, s.key)} checked={s.dependsOn} />
                             </div>
-                            <p className="mt-1 text-xs text-muted">Admin can always approve.</p>
+                            <div className="space-y-4">
+                              <div className="space-y-2">
+                                <Label htmlFor={`track-${s.id}`}>Track</Label>
+                                <FormSelect id={`track-${s.id}`} name="track" defaultValue={s.track} options={trackOptions} />
+                              </div>
+                              {!s.isAcceptance && (
+                                <>
+                                  <div className="flex items-center gap-2">
+                                    <Checkbox id={`gate-${s.id}`} name="isGate" defaultChecked={s.isGate} />
+                                    <Label htmlFor={`gate-${s.id}`} className="font-normal">
+                                      Sign-off stage (needs approval)
+                                    </Label>
+                                  </div>
+                                  <div className="space-y-2">
+                                    <Label>Who can approve</Label>
+                                    <CheckList className="" name="gateRoles" items={gateRoleOptions.map((r) => ({ value: r, label: ROLE_LABELS[r] }))} checked={s.gateRoles} />
+                                    <p className="text-xs text-muted-foreground">Admin can always approve.</p>
+                                  </div>
+                                </>
+                              )}
+                            </div>
                           </div>
-                        </>
-                      )}
+                        </ActionDialog>
+                        <form action={moveTemplateStageAction}>
+                          <input type="hidden" name="id" value={s.id} />
+                          <input type="hidden" name="dir" value="up" />
+                          <Button type="submit" variant="ghost" size="icon-sm" disabled={i === 0} aria-label={`Move ${s.name} up`}>
+                            <ChevronUp />
+                          </Button>
+                        </form>
+                        <form action={moveTemplateStageAction}>
+                          <input type="hidden" name="id" value={s.id} />
+                          <input type="hidden" name="dir" value="down" />
+                          <Button type="submit" variant="ghost" size="icon-sm" disabled={i === stages.length - 1} aria-label={`Move ${s.name} down`}>
+                            <ChevronDown />
+                          </Button>
+                        </form>
+                        {!s.isAcceptance && (
+                          <ActionDialog trigger={<Trash2 aria-label={`Delete ${s.name}`} />} triggerSize="icon-sm" title={`Delete “${s.name}”?`} description="Stages after it will connect to the stages before it. Running projects are not affected." action={deleteTemplateStageAction} submitLabel="Delete stage" submitVariant="destructive">
+                            <input type="hidden" name="id" value={s.id} />
+                          </ActionDialog>
+                        )}
+                      </span>
                     </div>
-                    <button className="btn sm:w-fit">Save changes</button>
-                  </form>
-                </details>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

@@ -12,13 +12,20 @@
     "db:migrate": "drizzle-kit migrate"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@electric-sql/pglite": "^0.6.3",
     "@neondatabase/serverless": "^1.2.2",
     "better-auth": "^1.7.30",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.94.0",
     "next": "16.5.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "shadcn": "^4.24.1",
+    "tailwind-merge": "^3.7.3",
+    "tw-animate-css": "^1.5.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

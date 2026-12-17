@@ -2,6 +2,12 @@ import Link from "next/link";
 import { requireUser } from "@/server/session";
 import { listProjects, listSections } from "@/server/queries";
 import { ProjectRow } from "@/components/project-row";
+import { PageHeader } from "@/components/status";
+import { FormSelect } from "@/components/form-select";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { canCreateProject } from "@/lib/permissions";
 
 export default async function ProjectsPage({ searchParams }: PageProps<"/projects">) {
   const u = await requireUser();
@@ -25,40 +31,35 @@ export default async function ProjectsPage({ searchParams }: PageProps<"/project
   );
 
   return (
-    <>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-3xl font-semibold">{u.role === "production_manager" ? "Handovers" : "Projects"}</h1>
-        {(u.role === "admin" || u.role === "rnd_incharge" || u.role === "section_head") && (
-          <Link href="/projects/new" className="btn">New project</Link>
+    <div className="space-y-6">
+      <PageHeader title={u.role === "production_manager" ? "Handovers" : "Projects"} description={`${items.length} project${items.length === 1 ? "" : "s"}${stuck ? " · showing stuck only" : ""}`}>
+        {canCreateProject(u) && (
+          <Link href="/projects/new" className={buttonVariants()}>
+            New project
+          </Link>
         )}
-      </div>
+      </PageHeader>
 
-      <form className="card mt-5 grid gap-3 p-3 sm:grid-cols-5">
-        <input name="q" defaultValue={one("q")} placeholder="Search title" className="input sm:col-span-2" />
-        <select name="status" defaultValue={status} className="input">
-          <option value="">Any status</option>
-          <option value="active">Active</option>
-          <option value="awaiting_acceptance">Awaiting acceptance</option>
-          <option value="completed">Completed</option>
-        </select>
-        <select name="risk" defaultValue={risk} className="input">
-          <option value="">Any risk</option>
-          <option value="overdue">Overdue</option>
-          <option value="at_risk">At risk</option>
-          <option value="ok">On track</option>
-        </select>
-        <select name="section" defaultValue={section} className="input">
-          <option value="">All sections</option>
-          {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        {stuck && <input type="hidden" name="stuck" value="1" />}
-        <button className="btn sm:col-span-5 sm:w-fit">Filter</button>
-      </form>
+      <Card size="sm">
+        <CardContent>
+          <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+            <Input name="q" defaultValue={one("q")} placeholder="Search by title" />
+            <FormSelect name="status" defaultValue={status} placeholder="Any status" options={[{ value: "", label: "Any status" }, { value: "active", label: "Active" }, { value: "awaiting_acceptance", label: "Awaiting acceptance" }, { value: "completed", label: "Completed" }]} />
+            <FormSelect name="risk" defaultValue={risk} placeholder="Any risk" options={[{ value: "", label: "Any risk" }, { value: "overdue", label: "Overdue" }, { value: "at_risk", label: "At risk" }, { value: "ok", label: "On track" }]} />
+            <FormSelect name="section" defaultValue={section} placeholder="All sections" options={[{ value: "", label: "All sections" }, ...sections.map((s) => ({ value: String(s.id), label: s.name }))]} />
+            {stuck && <input type="hidden" name="stuck" value="1" />}
+            <Button type="submit">Filter</Button>
+          </form>
+        </CardContent>
+      </Card>
 
-      <p className="mt-4 text-sm text-muted">{items.length} project{items.length === 1 ? "" : "s"}{stuck ? " · showing stuck only" : ""}</p>
-      <div className="card mt-2 divide-y divide-line overflow-hidden">
-        {items.length === 0 ? <p className="px-4 py-6 text-sm text-muted">No projects match.</p> : items.map((p) => <ProjectRow key={p.id} p={p} />)}
-      </div>
-    </>
+      <Card>
+        <CardContent className="px-0">
+          <div className="divide-y">
+            {items.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted-foreground">No projects match.</p> : items.map((p) => <ProjectRow key={p.id} p={p} />)}
+          </div>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

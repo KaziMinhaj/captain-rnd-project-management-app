@@ -3,7 +3,13 @@ import { requireUser } from "@/server/session";
 import { listSections, listUsers } from "@/server/queries";
 import { canCreateProject } from "@/lib/permissions";
 import { createProjectAction } from "@/app/actions";
-import { Banner } from "@/components/ui";
+import { Banner, PageHeader } from "@/components/status";
+import { FormSelect } from "@/components/form-select";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 
 export default async function NewProject({ searchParams }: PageProps<"/projects/new">) {
   const u = await requireUser();
@@ -16,55 +22,54 @@ export default async function NewProject({ searchParams }: PageProps<"/projects/
 
   return (
     <div className="max-w-2xl">
-      <h1 className="text-3xl font-semibold">New project</h1>
-      <p className="mt-1 text-sm text-muted">
-        Enter the date the finished book must be handed over to Production. Every stage gets a deadline worked out backwards from it using the
-        standard durations.
-      </p>
-      <div className="mt-5" />
+      <PageHeader title="New project" description="Enter the date the finished book must be handed over to Production. Every stage gets a deadline worked out backwards from it using the standard durations." />
       <Banner error={typeof q.error === "string" ? q.error : undefined} />
-      <form action={createProjectAction} className="card space-y-4 p-5">
-        <div>
-          <label className="label" htmlFor="title">Title</label>
-          <input id="title" name="title" required className="input" placeholder="e.g. Class 9 Higher Math, 2027 edition" />
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className="label" htmlFor="type">Type</label>
-            <input id="type" name="type" list="types" defaultValue="New book" className="input" />
-            <datalist id="types"><option>New book</option><option>Revised edition</option><option>Reprint</option></datalist>
-          </div>
-          <div>
-            <label className="label" htmlFor="priority">Priority</label>
-            <select id="priority" name="priority" defaultValue="normal" className="input">
-              <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option>
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="sectionId">Section</label>
-            <select id="sectionId" name="sectionId" required defaultValue={mySection ?? ""} className="input">
-              <option value="" disabled>Choose a section</option>
-              {sections.filter((s) => s.active && (!mySection || s.id === mySection)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label" htmlFor="ownerId">Responsible person</label>
-            <select id="ownerId" name="ownerId" defaultValue="" className="input">
-              <option value="">Not assigned yet</option>
-              {owners.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className="label" htmlFor="deadline">Final handover date</label>
-          <input id="deadline" name="deadline" type="date" required min={today} className="input sm:w-56" />
-        </div>
-        <div>
-          <label className="label" htmlFor="description">Notes</label>
-          <textarea id="description" name="description" rows={3} className="input" />
-        </div>
-        <button className="btn">Create project</button>
-      </form>
+      <Card>
+        <CardHeader>
+          <CardTitle>Project details</CardTitle>
+          <CardDescription>You can change owners and dates later.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form action={createProjectAction} className="space-y-5">
+            <div className="space-y-2">
+              <Label htmlFor="title">Title</Label>
+              <Input id="title" name="title" required placeholder="e.g. Class 9 Higher Math, 2027 edition" />
+            </div>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="type">Type</Label>
+                <Input id="type" name="type" list="types" defaultValue="New book" />
+                <datalist id="types">
+                  <option>New book</option>
+                  <option>Revised edition</option>
+                  <option>Reprint</option>
+                </datalist>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="priority">Priority</Label>
+                <FormSelect id="priority" name="priority" defaultValue="normal" options={[{ value: "low", label: "Low" }, { value: "normal", label: "Normal" }, { value: "high", label: "High" }]} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="sectionId">Section</Label>
+                <FormSelect id="sectionId" name="sectionId" required defaultValue={mySection ? String(mySection) : ""} placeholder="Choose a section" options={sections.filter((s) => s.active && (!mySection || s.id === mySection)).map((s) => ({ value: String(s.id), label: s.name }))} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="ownerId">Responsible person</Label>
+                <FormSelect id="ownerId" name="ownerId" defaultValue="" placeholder="Not assigned yet" options={[{ value: "", label: "Not assigned yet" }, ...owners.map((o) => ({ value: o.id, label: o.name }))]} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="deadline">Final handover date</Label>
+              <Input id="deadline" name="deadline" type="date" required min={today} className="sm:w-56" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="description">Notes</Label>
+              <Textarea id="description" name="description" rows={3} />
+            </div>
+            <Button type="submit">Create project</Button>
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 }

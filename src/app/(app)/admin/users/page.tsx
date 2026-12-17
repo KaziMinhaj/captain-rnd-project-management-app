@@ -1,57 +1,94 @@
+import { UserPlus } from "lucide-react";
 import { listSections, listUsers } from "@/server/queries";
 import { createUserAction, updateUserAction } from "@/app/actions";
-import { Banner } from "@/components/ui";
+import { ActionDialog } from "@/components/action-dialog";
+import { FormSelect } from "@/components/form-select";
+import { Banner, PageHeader, Tag } from "@/components/status";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ROLES, ROLE_LABELS } from "@/lib/permissions";
 
 export default async function UsersAdmin({ searchParams }: PageProps<"/admin/users">) {
   const q = await searchParams;
   const [users, sections] = await Promise.all([listUsers(), listSections()]);
-  const roleOptions = ROLES.map((r) => ({ r, label: ROLE_LABELS[r] }));
+  const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }));
+  const sectionOptions = [{ value: "", label: "No section" }, ...sections.map((s) => ({ value: String(s.id), label: s.name }))];
 
   return (
-    <div className="max-w-5xl">
-      <h1 className="text-3xl font-semibold">Users</h1>
-      <p className="mt-1 text-sm text-muted">There is no public sign-up. Create accounts here and give people their password. Section Heads and Executives must belong to a section.</p>
-      <div className="mt-5" />
+    <div className="max-w-6xl space-y-6">
+      <PageHeader title="Users" description="There is no public sign-up. Create accounts here and give people their password. Section Heads and Executives must belong to a section.">
+        <ActionDialog trigger={<><UserPlus /> New user</>} triggerVariant="default" triggerSize="default" title="Create a user" description="Share the initial password with them directly." action={createUserAction} submitLabel="Create user">
+          <div className="space-y-2">
+            <Label htmlFor="new-name">Full name</Label>
+            <Input id="new-name" name="name" required />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="new-email">Email</Label>
+            <Input id="new-email" name="email" type="email" required />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="new-password">Initial password</Label>
+            <Input id="new-password" name="password" required minLength={8} autoComplete="off" placeholder="At least 8 characters" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="new-role">Role</Label>
+              <FormSelect id="new-role" name="role" defaultValue="executive" options={roleOptions} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="new-section">Section</Label>
+              <FormSelect id="new-section" name="sectionId" defaultValue="" placeholder="No section" options={sectionOptions} />
+            </div>
+          </div>
+        </ActionDialog>
+      </PageHeader>
       <Banner error={typeof q.error === "string" ? q.error : undefined} />
 
-      <form action={createUserAction} className="card mb-6 grid gap-3 p-4 sm:grid-cols-6">
-        <input name="name" required placeholder="Full name" className="input sm:col-span-2" />
-        <input name="email" type="email" required placeholder="Email" className="input sm:col-span-2" />
-        <input name="password" type="text" required minLength={8} placeholder="Initial password (min 8)" autoComplete="off" className="input sm:col-span-2" />
-        <select name="role" defaultValue="executive" className="input sm:col-span-2">
-          {roleOptions.map((o) => <option key={o.r} value={o.r}>{o.label}</option>)}
-        </select>
-        <select name="sectionId" defaultValue="" className="input sm:col-span-2">
-          <option value="">No section</option>
-          {sections.filter((s) => s.active).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        <button className="btn sm:col-span-2">Create user</button>
-      </form>
-
-      <ul className="card divide-y divide-line overflow-hidden">
-        {users.map((u) => (
-          <li key={u.id} className={`p-3 ${u.active ? "" : "bg-stone-50 opacity-70"}`}>
-            <form action={updateUserAction} className="grid items-center gap-2 sm:grid-cols-12">
-              <input type="hidden" name="userId" value={u.id} />
-              <div className="sm:col-span-3">
-                <input name="name" defaultValue={u.name} className="input py-1" />
-                <p className="mt-0.5 truncate text-xs text-muted">{u.email}</p>
-              </div>
-              <select name="role" defaultValue={u.role} className="input py-1 sm:col-span-2">
-                {roleOptions.map((o) => <option key={o.r} value={o.r}>{o.label}</option>)}
-              </select>
-              <select name="sectionId" defaultValue={u.sectionId ?? ""} className="input py-1 sm:col-span-2">
-                <option value="">No section</option>
-                {sections.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-              </select>
-              <input name="password" type="text" placeholder="New password (optional)" autoComplete="off" className="input py-1 sm:col-span-2" />
-              <label className="flex items-center gap-1 text-sm sm:col-span-1"><input type="checkbox" name="active" defaultChecked={u.active} /> Active</label>
-              <button className="btn-ghost sm:col-span-2">Save</button>
-            </form>
-          </li>
-        ))}
-      </ul>
+      <Card>
+        <CardHeader>
+          <CardTitle>People</CardTitle>
+          <CardDescription>{users.length} account{users.length === 1 ? "" : "s"}. Leave the password blank to keep it unchanged.</CardDescription>
+        </CardHeader>
+        <CardContent className="px-0">
+          <ul className="divide-y border-t">
+            {users.map((u) => (
+              <li key={u.id} className={`px-4 py-3 ${u.active ? "" : "bg-muted/40"}`}>
+                <form action={updateUserAction} className="grid items-end gap-3 md:grid-cols-12">
+                  <input type="hidden" name="userId" value={u.id} />
+                  <div className="space-y-1 md:col-span-3">
+                    <Input name="name" defaultValue={u.name} aria-label="Name" />
+                    <p className="truncate text-xs text-muted-foreground">{u.email}</p>
+                  </div>
+                  <div className="md:col-span-2">
+                    <FormSelect name="role" defaultValue={u.role} options={roleOptions} />
+                  </div>
+                  <div className="md:col-span-2">
+                    <FormSelect name="sectionId" defaultValue={u.sectionId ? String(u.sectionId) : ""} placeholder="No section" options={sectionOptions} />
+                  </div>
+                  <div className="md:col-span-2">
+                    <Input name="password" placeholder="New password" autoComplete="off" aria-label="New password" />
+                  </div>
+                  <div className="flex items-center gap-2 md:col-span-1">
+                    <Checkbox id={`act-${u.id}`} name="active" defaultChecked={u.active} />
+                    <Label htmlFor={`act-${u.id}`} className="font-normal">
+                      Active
+                    </Label>
+                  </div>
+                  <div className="flex items-center gap-2 md:col-span-2">
+                    <Button type="submit" variant="outline" size="sm">
+                      Save
+                    </Button>
+                    {!u.active && <Tag>Inactive</Tag>}
+                  </div>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
     </div>
   );
 }
