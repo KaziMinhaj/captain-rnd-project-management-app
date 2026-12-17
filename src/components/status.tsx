@@ -53,6 +53,7 @@ export function RiskBadge({ risk }: { risk: Risk }) {
 
 const statusMap: Record<string, [string, Tone]> = {
   not_started: ["Not started", "grey"],
+  ready: ["Ready to start", "blue"],
   in_progress: ["In progress", "blue"],
   blocked: ["Blocked", "red"],
   done: ["Done", "green"],
