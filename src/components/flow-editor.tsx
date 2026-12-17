@@ -24,6 +24,7 @@ import { saveFlowAction } from "@/app/actions";
 import { autoLayout, BOX_H, BOX_W } from "@/lib/flow-layout";
 import { ROLE_LABELS } from "@/lib/permissions";
 import { flowProblems } from "@/lib/workflow";
+import { cn } from "@/lib/utils";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -92,6 +93,49 @@ function reaches(from: string, to: string, edges: Edge[]): boolean {
     for (const e of edges) if (e.source === k) stack.push(e.target);
   }
   return false;
+}
+
+/** Why an arrow from `source` to `target` is not allowed, or null when it is. */
+function refuse(source: string, target: string, nodes: BoxNode[], edges: Edge[]): string | null {
+  if (source === target) return "A step can't lead to itself.";
+  if (nodes.find((n) => n.id === source)?.data.isAcceptance) return "Nothing can come after the Production handover.";
+  if (edges.some((e) => e.source === source && e.target === target)) return "These two steps are already connected.";
+  if (reaches(target, source, edges)) return "That arrow would make a loop. Use \u201cRepeats in rounds\u201d on a step instead.";
+  return null;
+}
+
+interface LinkItem {
+  id: string;
+  name: string;
+  checked: boolean;
+  /** Why it can't be ticked, when it can't. */
+  blocked: string | null;
+}
+
+/** A tick list of other steps, for linking without drawing. */
+function LinkList({ title, help, items, onToggle }: { title: string; help: string; items: LinkItem[]; onToggle: (id: string, on: boolean) => void }) {
+  const [q, setQ] = useState("");
+  const shown = q ? items.filter((i) => i.name.toLowerCase().includes(q.toLowerCase())) : items;
+  const count = items.filter((i) => i.checked).length;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-baseline justify-between">
+        <Label>{title}</Label>
+        <span className="text-xs text-muted-foreground">{count ? `${count} selected` : "none"}</span>
+      </div>
+      <p className="text-xs text-muted-foreground">{help}</p>
+      {items.length > 8 && <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a step…" className="h-8" aria-label={`Find a step for ${title}`} />}
+      <div className="max-h-48 space-y-0.5 overflow-y-auto rounded-md border p-1.5">
+        {shown.map((i) => (
+          <label key={i.id} title={i.blocked ?? undefined} className={cn("flex items-center gap-2 rounded px-1.5 py-1 text-sm", i.blocked ? "cursor-not-allowed text-muted-foreground/60" : "cursor-pointer hover:bg-muted")}>
+            <Checkbox checked={i.checked} disabled={!!i.blocked} onCheckedChange={(v) => onToggle(i.id, v === true)} />
+            <span className="truncate">{i.name || "Untitled"}</span>
+          </label>
+        ))}
+        {shown.length === 0 && <p className="px-1.5 py-1 text-xs text-muted-foreground">No matching steps</p>}
+      </div>
+    </div>
+  );
 }
 
 let counter = 0;
@@ -216,15 +260,9 @@ function Editor({ flowId, stages }: { flowId: number; stages: EditorStage[] }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  /** Why an arrow from `source` to `target` is not allowed, or null when it is. */
   const refusal = useCallback((source: string, target: string, ignoreEdge?: string): string | null => {
     const { nodes: ns, edges: all } = latest.current;
-    const es = ignoreEdge ? all.filter((e) => e.id !== ignoreEdge) : all;
-    if (source === target) return "A step can't lead to itself.";
-    if (ns.find((n) => n.id === source)?.data.isAcceptance) return "Nothing can come after the Production handover.";
-    if (es.some((e) => e.source === source && e.target === target)) return "These two steps are already connected.";
-    if (reaches(target, source, es)) return "That arrow would make a loop. Use “Repeats in rounds” on a step instead.";
-    return null;
+    return refuse(source, target, ns, ignoreEdge ? all.filter((e) => e.id !== ignoreEdge) : all);
   }, []);
 
   const isValidConnection = useCallback(
@@ -351,6 +389,26 @@ function Editor({ flowId, stages }: { flowId: number; stages: EditorStage[] }) {
     });
   };
 
+  /** Ticking or unticking a step in the side panel adds or removes the arrow. */
+  const toggleLink = (from: string, to: string, on: boolean) => {
+    const { nodes: ns, edges: es } = latest.current;
+    if (!on) return commit(ns, es.filter((e) => !(e.source === from && e.target === to)));
+    const why = refusal(from, to);
+    if (why) return setHint(why);
+    commit(ns, [...es, arrow(from, to)]);
+  };
+  const ordered = useMemo(() => [...nodes].sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x), [nodes]);
+  const linkItems = (dir: "in" | "out"): LinkItem[] =>
+    selectedNode
+      ? ordered
+          .filter((o) => o.id !== selectedNode.id)
+          .map((o) => {
+            const [from, to] = dir === "in" ? [o.id, selectedNode.id] : [selectedNode.id, o.id];
+            const checked = edges.some((e) => e.source === from && e.target === to);
+            return { id: o.id, name: o.data.name, checked, blocked: checked ? null : refuse(from, to, nodes, edges) };
+          })
+      : [];
+
   const d = selectedNode?.data;
 
   return (
@@ -452,7 +510,7 @@ function Editor({ flowId, stages }: { flowId: number; stages: EditorStage[] }) {
           </ReactFlow>
         </div>
 
-        <div className="rounded-lg border p-4">
+        <div className="max-h-[calc(100vh-15rem)] min-h-[34rem] overflow-y-auto rounded-lg border p-4">
           {selectedEdge && !selectedNode ? (
             <div className="space-y-3 text-sm">
               <p className="font-medium">Arrow</p>
@@ -477,7 +535,7 @@ function Editor({ flowId, stages }: { flowId: number; stages: EditorStage[] }) {
                 <b className="text-foreground">Change an arrow:</b> click it. Use the × to remove it, or drag its head onto another box.
               </p>
               <p>
-                <b className="text-foreground">Edit a step:</b> click a box to change its name, days and options here.
+                <b className="text-foreground">Edit a step:</b> click a box to change its name, days and options here. You can also tick which steps it comes after and leads to, without drawing.
               </p>
               <p>Boxes arrange themselves automatically. Scroll to move around the flow and hold Ctrl while scrolling to zoom. Every flow ends with the Production handover.</p>
             </div>
@@ -497,6 +555,10 @@ function Editor({ flowId, stages }: { flowId: number; stages: EditorStage[] }) {
                   <FormSelect key={selectedNode.id} id="p-track" name="track" defaultValue={d.track} options={TRACKS} onValueChange={(v) => patch(selectedNode.id, { track: v })} />
                 </div>
               </div>
+              <LinkList key={`in-${selectedNode.id}`} title="Comes after" help="This step starts when all ticked steps are done." items={linkItems("in")} onToggle={(id, on) => toggleLink(id, selectedNode.id, on)} />
+              {!d.isAcceptance && (
+                <LinkList key={`out-${selectedNode.id}`} title="Leads to" help="Ticked steps wait for this one." items={linkItems("out")} onToggle={(id, on) => toggleLink(selectedNode.id, id, on)} />
+              )}
               {d.isAcceptance ? (
                 <p className="text-xs text-muted-foreground">This is the handover to Production. Every flow ends here, and the Production Manager accepts it.</p>
               ) : (
