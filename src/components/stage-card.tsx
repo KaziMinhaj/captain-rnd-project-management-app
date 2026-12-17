@@ -15,7 +15,7 @@ import { roundsExceeded } from "@/lib/workflow";
 import { ageInDays, type getProjectDetail } from "@/server/queries";
 import { ActionDialog } from "./action-dialog";
 import { FormSelect } from "./form-select";
-import { StatusPill, Tag, fmtDate } from "./status";
+import { StatusPill, Tag, TrackTag, fmtDate } from "./status";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -61,7 +61,7 @@ export function CurrentStage({
   nextNames: string[];
   nextStart: string | null;
   actor: Actor;
-  project: ProjectCtx & { id: number; sectionId: number };
+  project: ProjectCtx & { id: number };
   team: Detail["team"];
   stuckDays: number;
   back: string;
@@ -94,6 +94,7 @@ export function CurrentStage({
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-lg font-semibold tracking-tight">{s.name}</h3>
             <StatusPill status={notStarted ? "ready" : s.status} />
+            <TrackTag track={s.track} />
             {s.isGate && <Tag tone="violet">Sign-off</Tag>}
             {s.round > 1 && (
               <Tag tone={overRounds ? "orange" : "grey"}>

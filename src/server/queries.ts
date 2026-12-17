@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import { canViewProject, type Actor, type ProjectStatus } from "@/lib/permissions";
 import { diffDays, isComplete, remainingCriticalDays, riskLevel, roundsExceeded, type Risk, type StageStatus } from "@/lib/workflow";
@@ -21,12 +21,13 @@ export interface ProjectSummary {
   type: string;
   priority: string;
   status: ProjectStatus;
-  sectionId: number;
-  sectionName: string;
+  edition: string;
+  sectionId: number | null;
+  sectionName: string | null;
   ownerName: string | null;
-  deadline: string;
+  deadline: string | null;
   risk: Risk;
-  daysLeft: number;
+  daysLeft: number | null;
   progress: number; // 0..100
   activeStages: { id: number; name: string; status: string; assignee: string | null; ageDays: number; stuck: boolean; blockedOn: string | null }[];
   maxAge: number;
@@ -42,9 +43,9 @@ export async function listProjects(actor: Actor): Promise<ProjectSummary[]> {
   const rows = await db
     .select({ p: projects, section: sections.name, owner: user.name })
     .from(projects)
-    .innerJoin(sections, eq(sections.id, projects.sectionId))
+    .leftJoin(sections, eq(sections.id, projects.sectionId))
     .leftJoin(user, eq(user.id, projects.ownerId))
-    .orderBy(asc(projects.deadline));
+    .orderBy(sql`${projects.deadline} asc nulls last`, desc(projects.id));
   const visible = rows.filter((r) => canViewProject(actor, { sectionId: r.p.sectionId, status: r.p.status as ProjectStatus }));
   if (visible.length === 0) return [];
   const stages = await db
@@ -73,12 +74,13 @@ export async function listProjects(actor: Actor): Promise<ProjectSummary[]> {
       type: p.type,
       priority: p.priority,
       status: p.status as ProjectStatus,
+      edition: p.edition,
       sectionId: p.sectionId,
       sectionName: section,
       ownerName: owner,
       deadline: p.deadline,
-      risk: riskLevel({ today, deadline: p.deadline, remainingDays: remainingCriticalDays(w), completed: completed || p.status === "awaiting_acceptance" }),
-      daysLeft: diffDays(today, p.deadline),
+      risk: p.deadline ? riskLevel({ today, deadline: p.deadline, remainingDays: remainingCriticalDays(w), completed: completed || p.status === "awaiting_acceptance" }) : "ok",
+      daysLeft: p.deadline ? diffDays(today, p.deadline) : null,
       progress: sts.length ? Math.round((done / sts.length) * 100) : 0,
       activeStages: active,
       maxAge: Math.max(0, ...active.map((a) => a.ageDays)),
@@ -94,7 +96,7 @@ export async function getProjectDetail(actor: Actor, id: number) {
   const [row] = await db
     .select({ p: projects, section: sections.name, owner: user.name, flowName: schema.flows.name })
     .from(projects)
-    .innerJoin(sections, eq(sections.id, projects.sectionId))
+    .leftJoin(sections, eq(sections.id, projects.sectionId))
     .innerJoin(schema.flows, eq(schema.flows.id, projects.flowId))
     .leftJoin(user, eq(user.id, projects.ownerId))
     .where(eq(projects.id, id));

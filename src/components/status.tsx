@@ -33,6 +33,9 @@ const tone = {
   blue: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950 dark:text-sky-300",
   violet: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950 dark:text-violet-300",
   orange: "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-300",
+  teal: "border-teal-200 bg-teal-50 text-teal-700 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-300",
+  pink: "border-pink-200 bg-pink-50 text-pink-700 dark:border-pink-900 dark:bg-pink-950 dark:text-pink-300",
+  indigo: "border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950 dark:text-indigo-300",
   grey: "",
 } as const;
 export type Tone = keyof typeof tone;
@@ -63,6 +66,17 @@ const statusMap: Record<string, [string, Tone]> = {
   awaiting_acceptance: ["Awaiting acceptance", "violet"],
   completed: ["Completed", "green"],
 };
+const trackMap: Record<string, [string, Tone]> = { common: ["Shared track", "indigo"], text: ["Text track", "teal"], design: ["Design track", "pink"] };
+/** Which track a step belongs to, each in its own colour. */
+export function TrackTag({ track, className }: { track: string; className?: string }) {
+  const [text, t] = trackMap[track] ?? [track, "grey" as Tone];
+  return (
+    <Tag tone={t} className={className}>
+      {text}
+    </Tag>
+  );
+}
+
 export function StatusPill({ status }: { status: string }) {
   const [text, t] = statusMap[status] ?? [status, "grey" as Tone];
   return <Tag tone={t}>{text}</Tag>;

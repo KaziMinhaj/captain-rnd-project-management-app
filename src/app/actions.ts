@@ -38,20 +38,31 @@ const n = (f: FormData, k: string) => Number(f.get(k));
 const back = (f: FormData) => s(f, "back") || "/";
 
 /* ---- projects ---- */
-export async function createProjectAction(f: FormData) {
-  await run("/projects/new", async (db, u) => {
-    const r = await svc.createProject(db, u, {
+/** Called from the New project dialog: returns the problem so the dialog stays open, or goes to the new project. */
+export async function createProjectAction(f: FormData): Promise<{ error: string } | void> {
+  const u = await requireUser();
+  const db = await getDb();
+  let id: number;
+  try {
+    const r = await svc.createProject(db, u, { title: s(f, "title"), edition: s(f, "edition"), flowId: s(f, "flowId") ? n(f, "flowId") : null });
+    id = r.project.id;
+  } catch (e) {
+    if (e instanceof AppError) return { error: e.message };
+    throw e;
+  }
+  redirect(`/projects/${id}`);
+}
+export async function updateProjectDetailsAction(f: FormData) {
+  await run(back(f), (db, u) =>
+    svc.updateProjectDetails(db, u, n(f, "projectId"), {
       title: s(f, "title"),
+      edition: s(f, "edition"),
       type: s(f, "type"),
       priority: s(f, "priority") || "normal",
       description: s(f, "description"),
-      sectionId: n(f, "sectionId"),
-      ownerId: s(f, "ownerId") || null,
-      deadline: s(f, "deadline"),
-      flowId: s(f, "flowId") ? n(f, "flowId") : null,
-    });
-    return `/projects/${r.project.id}${r.infeasible ? `?warn=${encodeURIComponent(`This date is tight: the earliest stage should already have started by ${r.startBy}.`)}` : ""}`;
-  });
+      sectionId: s(f, "sectionId") ? n(f, "sectionId") : null,
+    }),
+  );
 }
 export async function setOwnerAction(f: FormData) {
   await run(back(f), (db, u) => svc.setProjectOwner(db, u, n(f, "projectId"), s(f, "ownerId") || null));

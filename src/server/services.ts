@@ -72,12 +72,17 @@ const need = (cond: boolean, msg: string) => {
 };
 const trim = (s: string | undefined | null) => (s ?? "").trim();
 
-/** Mark newly unlocked stages with the time they became actionable (drives aging). */
+/** Steps start by themselves the moment everything before them is finished. */
 async function refreshReady(db: DB, projectId: number) {
   const all = await stagesOf(db, projectId);
   const ready = new Set(readyStageKeys(all.map(toW)));
-  const ids = all.filter((s) => ready.has(s.stageKey) && !s.enteredStageAt).map((s) => s.id);
-  if (ids.length) await db.update(projectStages).set({ enteredStageAt: new Date() }).where(inArray(projectStages.id, ids));
+  const due = all.filter((s) => ready.has(s.stageKey) && s.status === "not_started");
+  if (!due.length) return;
+  const now = new Date();
+  await db
+    .update(projectStages)
+    .set({ status: "in_progress", startedAt: now, enteredStageAt: now })
+    .where(inArray(projectStages.id, due.map((s) => s.id)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -86,23 +91,31 @@ async function refreshReady(db: DB, projectId: number) {
 
 export interface NewProject {
   title: string;
+  edition?: string;
+  /** Flow the project follows; the default flow when omitted. */
+  flowId?: number | null;
+  // Everything below can be filled in later from the project page.
   type?: string;
   priority?: string;
   description?: string;
-  sectionId: number;
+  sectionId?: number | null;
   ownerId?: string | null;
-  deadline: string; // final handover date
-  /** Flow the project follows; the default flow when omitted. */
-  flowId?: number | null;
+  /** Final handover date. Stage deadlines are worked out from it once it is set. */
+  deadline?: string | null;
 }
 
 export async function createProject(db: DB, actor: Actor, input: NewProject) {
   need(canCreateProject(actor), "You cannot create projects");
   need(trim(input.title).length > 0, "Title is required");
-  need(/^\d{4}-\d{2}-\d{2}$/.test(input.deadline), "A valid handover date is required");
-  if (actor.role === "section_head") need(actor.sectionId === input.sectionId, "Section heads can only create projects in their own section");
-  const [sec] = await db.select().from(schema.sections).where(eq(schema.sections.id, input.sectionId));
-  need(!!sec && sec.active, "Choose an active section");
+  const deadline = input.deadline || null;
+  need(deadline === null || /^\d{4}-\d{2}-\d{2}$/.test(deadline), "Invalid handover date");
+  // A section head's projects belong to their own section, so they can always see them.
+  const sectionId = actor.role === "section_head" ? actor.sectionId : (input.sectionId ?? null);
+  if (actor.role === "section_head") need(!input.sectionId || input.sectionId === actor.sectionId, "Section heads can only create projects in their own section");
+  if (sectionId !== null) {
+    const [sec] = await db.select().from(schema.sections).where(eq(schema.sections.id, sectionId));
+    need(!!sec && sec.active, "Choose an active section");
+  }
 
   const flowRows = input.flowId
     ? await db.select().from(schema.flows).where(eq(schema.flows.id, input.flowId))
@@ -119,19 +132,22 @@ export async function createProject(db: DB, actor: Actor, input: NewProject) {
       .values({
         title: trim(input.title),
         type: trim(input.type) || "New book",
+        edition: trim(input.edition),
         priority: input.priority ?? "normal",
         description: trim(input.description),
-        sectionId: input.sectionId,
+        sectionId,
         flowId: flow.id,
         ownerId: input.ownerId ?? null,
-        deadline: input.deadline,
+        deadline,
         createdBy: actor.id,
       })
       .returning();
-    const sched = backSchedule(
-      tpl.map((s) => ({ key: s.key, dependsOn: s.dependsOn, status: "not_started" as const, stdDays: s.stdDays })),
-      input.deadline,
-    );
+    const sched = deadline
+      ? backSchedule(
+          tpl.map((s) => ({ key: s.key, dependsOn: s.dependsOn, status: "not_started" as const, stdDays: s.stdDays })),
+          deadline,
+        )
+      : null;
     await tx.insert(projectStages).values(
       tpl.map((s) => ({
         projectId: p.id,
@@ -149,22 +165,61 @@ export async function createProject(db: DB, actor: Actor, input: NewProject) {
         isAcceptance: s.isAcceptance,
         posX: s.posX,
         posY: s.posY,
-        deadline: sched.deadlines[s.key],
+        deadline: sched ? sched.deadlines[s.key] : null,
       })),
     );
     await refreshReady(tx, p.id);
     await log(tx, p.id, actor, "project_created", p.title);
-    return { project: p, startBy: sched.startBy, infeasible: sched.startBy < todayIso() };
+    return { project: p, startBy: sched?.startBy ?? null, infeasible: !!sched && sched.startBy < todayIso() };
   });
 }
 
 export async function setProjectDeadline(db: DB, actor: Actor, projectId: number, deadline: string, reason: string) {
   const p = await loadProject(db, projectId);
   need(canChangeDeadline(actor, projectCtx(p)), "You cannot change deadlines on this project");
-  need(trim(reason).length > 0, "A reason is required to change a deadline");
   need(/^\d{4}-\d{2}-\d{2}$/.test(deadline), "Invalid date");
-  await db.update(projects).set({ deadline }).where(eq(projects.id, projectId));
-  await log(db, projectId, actor, "project_deadline_changed", `${p.deadline} → ${deadline}`, trim(reason));
+  const first = p.deadline === null;
+  need(first || trim(reason).length > 0, "A reason is required to change a deadline");
+  await db.transaction(async (t) => {
+    const tx = t as unknown as DB;
+    await tx.update(projects).set({ deadline }).where(eq(projects.id, projectId));
+    if (first) {
+      // The first time a handover date is set, give every stage its deadline.
+      const rows = await tx.select().from(projectStages).where(eq(projectStages.projectId, projectId));
+      const sched = backSchedule(rows.map((r) => ({ key: r.stageKey, dependsOn: r.dependsOn, status: r.status as StageStatus, stdDays: r.stdDays })), deadline);
+      for (const r of rows) if (r.deadline === null) await tx.update(projectStages).set({ deadline: sched.deadlines[r.stageKey] }).where(eq(projectStages.id, r.id));
+    }
+    await log(tx, projectId, actor, first ? "project_deadline_set" : "project_deadline_changed", first ? deadline : `${p.deadline} → ${deadline}`, trim(reason) || undefined);
+  });
+}
+
+export interface ProjectDetails {
+  title: string;
+  edition: string;
+  type: string;
+  priority: string;
+  description: string;
+  sectionId: number | null;
+}
+
+/** Title, edition, type, priority, notes and section: everything not needed to create a project. */
+export async function updateProjectDetails(db: DB, actor: Actor, projectId: number, d: ProjectDetails) {
+  const p = await loadProject(db, projectId);
+  need(canAssign(actor, projectCtx(p)), "You cannot edit this project");
+  need(trim(d.title).length > 0, "Title is required");
+  need(["low", "normal", "high"].includes(d.priority), "Unknown priority");
+  if (d.sectionId !== p.sectionId) {
+    need(actor.role === "admin" || actor.role === "rnd_incharge", "Only Admin or the R&D In-charge can change the section");
+    if (d.sectionId !== null) {
+      const [sec] = await db.select().from(schema.sections).where(eq(schema.sections.id, d.sectionId));
+      need(!!sec && sec.active, "Choose an active section");
+    }
+  }
+  await db
+    .update(projects)
+    .set({ title: trim(d.title), edition: trim(d.edition), type: trim(d.type) || "New book", priority: d.priority, description: trim(d.description), sectionId: d.sectionId })
+    .where(eq(projects.id, projectId));
+  await log(db, projectId, actor, "project_details_updated", trim(d.title));
 }
 
 export async function setProjectOwner(db: DB, actor: Actor, projectId: number, ownerId: string | null) {
@@ -276,13 +331,17 @@ export async function addRound(db: DB, actor: Actor, stageId: number) {
   need(stage.repeatable, "This stage is not repeatable");
   need(stage.status === "done" || stage.status === "approved", "Only a finished stage can start another round");
   const all = await stagesOf(db, project.id);
-  const started = all.filter((s) => s.dependsOn.includes(stage.stageKey) && s.status !== "not_started");
-  need(started.length === 0, `Cannot reopen: "${started[0]?.name}" has already started`);
+  const after = all.filter((s) => s.dependsOn.includes(stage.stageKey));
+  const finished = after.find((s) => s.status === "done" || s.status === "approved" || s.status === "skipped");
+  need(!finished, `Cannot reopen: "${finished?.name}" has already finished`);
   const round = stage.round + 1;
-  await db
-    .update(projectStages)
-    .set({ round, status: "in_progress", completedAt: null, startedAt: new Date() })
-    .where(eq(projectStages.id, stageId));
+  await db.transaction(async (t) => {
+    const tx = t as unknown as DB;
+    // Steps that had started on their own wait until this round is finished.
+    const waiting = after.filter((s) => s.status === "in_progress" || s.status === "blocked").map((s) => s.id);
+    if (waiting.length) await tx.update(projectStages).set({ status: "not_started", startedAt: null, enteredStageAt: null, blockedReason: null, blockedOn: null }).where(inArray(projectStages.id, waiting));
+    await tx.update(projectStages).set({ round, status: "in_progress", completedAt: null, startedAt: new Date() }).where(eq(projectStages.id, stageId));
+  });
   await log(db, project.id, actor, "round_added", `${stage.name} — round ${round}${stage.maxRounds && round > stage.maxRounds ? " (over limit)" : ""}`);
 }
 

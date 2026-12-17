@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/server/session";
-import { getProjectDetail, todayIso } from "@/server/queries";
+import { getProjectDetail, listSections, todayIso } from "@/server/queries";
 import { canAssign, canChangeDeadline, canDecideHandover, type ProjectStatus } from "@/lib/permissions";
 import { diffDays, isComplete, readyStageKeys, remainingCriticalDays, riskLevel, type StageStatus } from "@/lib/workflow";
-import { acceptHandoverAction, addCommentAction, rejectHandoverAction, setOwnerAction, setProjectDeadlineAction } from "@/app/actions";
-import { Banner, RiskBadge, StatusPill, fmtDate, fmtDateTime } from "@/components/status";
+import { acceptHandoverAction, addCommentAction, rejectHandoverAction, setOwnerAction, setProjectDeadlineAction, updateProjectDetailsAction } from "@/app/actions";
+import { Pencil } from "lucide-react";
+import { Banner, RiskBadge, StatusPill, TrackTag, fmtDate, fmtDateTime } from "@/components/status";
 import { CurrentStage } from "@/components/stage-card";
 import { StageStepper, stepState } from "@/components/stage-stepper";
 import { FlowDiagramLoader } from "@/components/flow-diagram-loader";
@@ -51,7 +52,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
   const u = await requireUser();
   const { id } = await params;
   const q = await searchParams;
-  const d = await getProjectDetail(u, Number(id));
+  const [d, sections] = await Promise.all([getProjectDetail(u, Number(id)), listSections()]);
   if (!d) notFound();
 
   const { p } = d;
@@ -62,12 +63,12 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
   const stages = d.stages.map((x, i) => ({ x, i })).sort((a, b) => (a.x.s.deadline ?? "").localeCompare(b.x.s.deadline ?? "") || a.i - b.i).map((e) => e.x);
   const w = stages.map((x) => ({ key: x.s.stageKey, dependsOn: x.s.dependsOn, status: x.s.status as StageStatus, stdDays: x.s.stdDays }));
   const readyKeys = new Set(readyStageKeys(w));
-  const risk = riskLevel({ today, deadline: p.deadline, remainingDays: remainingCriticalDays(w), completed: p.status !== "active" });
+  const risk = !p.deadline ? ("ok" as const) : riskLevel({ today, deadline: p.deadline, remainingDays: remainingCriticalDays(w), completed: p.status !== "active" });
   const done = stages.filter((x) => isComplete(x.s.status as StageStatus)).length;
   const progress = Math.round((done / stages.length) * 100);
   const owners = d.team.filter((t) => t.role !== "production_manager");
   const earlier = stages.filter((x) => !x.s.isAcceptance && isComplete(x.s.status as StageStatus) && x.s.status !== "skipped");
-  const daysLeft = diffDays(today, p.deadline);
+  const daysLeft = p.deadline ? diffDays(today, p.deadline) : null;
 
   // Current step(s): being worked on, or unlocked and waiting to start.
   const current = p.status === "active" ? stages.filter((x) => x.s.status === "in_progress" || x.s.status === "blocked" || (x.s.status === "not_started" && readyKeys.has(x.s.stageKey))) : [];
@@ -85,15 +86,62 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
 
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{p.title}</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {p.title}
+            {p.edition && <span className="font-normal text-muted-foreground"> · {p.edition}</span>}
+          </h1>
           <p className="text-sm text-muted-foreground">
-            {d.section} · {p.type} · {p.priority === "high" ? "High priority" : p.priority === "low" ? "Low priority" : "Normal priority"}
+            {d.section ?? "No section yet"} · {p.type} · {p.priority === "high" ? "High priority" : p.priority === "low" ? "Low priority" : "Normal priority"}
           </p>
           {p.description && <p className="max-w-3xl whitespace-pre-wrap pt-1 text-sm">{p.description}</p>}
         </div>
         <div className="flex items-center gap-2">
           <StatusPill status={p.status} />
-          {p.status === "active" && <RiskBadge risk={risk} />}
+          {p.status === "active" && p.deadline && <RiskBadge risk={risk} />}
+          {canAssign(u, ctx) && (
+            <ActionDialog trigger={<><Pencil /> Edit details</>} triggerVariant="outline" title="Project details" description="Everything besides the flow can be changed here." action={updateProjectDetailsAction}>
+              <input type="hidden" name="projectId" value={p.id} />
+              <input type="hidden" name="back" value={back} />
+              <div className="space-y-2">
+                <Label htmlFor="d-title">Title</Label>
+                <Input id="d-title" name="title" required defaultValue={p.title} />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="d-edition">Edition</Label>
+                  <Input id="d-edition" name="edition" defaultValue={p.edition} placeholder="e.g. 2027" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="d-type">Type</Label>
+                  <Input id="d-type" name="type" list="d-types" defaultValue={p.type} />
+                  <datalist id="d-types">
+                    <option>New book</option>
+                    <option>Revised edition</option>
+                    <option>Reprint</option>
+                  </datalist>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="d-priority">Priority</Label>
+                  <FormSelect id="d-priority" name="priority" defaultValue={p.priority} options={[{ value: "low", label: "Low" }, { value: "normal", label: "Normal" }, { value: "high", label: "High" }]} />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="d-section">Section</Label>
+                  {u.role === "admin" || u.role === "rnd_incharge" ? (
+                    <FormSelect id="d-section" name="sectionId" defaultValue={p.sectionId ? String(p.sectionId) : ""} placeholder="Not set" options={[{ value: "", label: "Not set" }, ...sections.filter((x) => x.active || x.id === p.sectionId).map((x) => ({ value: String(x.id), label: x.name }))]} />
+                  ) : (
+                    <>
+                      <input type="hidden" name="sectionId" value={p.sectionId ?? ""} />
+                      <p className="pt-2 text-sm">{d.section ?? "Not set"}</p>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="d-notes">Notes</Label>
+                <Textarea id="d-notes" name="description" rows={3} defaultValue={p.description} />
+              </div>
+            </ActionDialog>
+          )}
         </div>
       </header>
 
@@ -200,6 +248,28 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
               <CardTitle>Summary</CardTitle>
             </CardHeader>
             <CardContent className="space-y-5">
+              <Field label="Current status">
+                {p.status === "completed" ? (
+                  <p className="text-sm">All steps finished and accepted by Production.</p>
+                ) : p.status === "awaiting_acceptance" ? (
+                  <p className="text-sm">Handed over, waiting for the Production Manager to accept.</p>
+                ) : current.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No step is running.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {current.map((c) => (
+                      <li key={c.s.id} className="space-y-1">
+                        <p className="text-sm font-medium">{c.s.name}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusPill status={c.s.status === "not_started" ? "ready" : c.s.status} />
+                          <TrackTag track={c.s.track} />
+                        </div>
+                        <p className="text-xs text-muted-foreground">{c.assignee ? `With ${c.assignee}` : "Not assigned"}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Field>
               <Field label="Responsible">
                 <div className="flex items-center gap-2">
                   <span className="text-sm">{d.owner ?? "Not assigned"}</span>
@@ -218,21 +288,23 @@ export default async function ProjectPage({ params, searchParams }: PageProps<"/
               <Field label="Final handover date">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm">
-                    {fmtDate(p.deadline)}
-                    {p.status === "active" && <span className="text-muted-foreground"> · {daysLeft >= 0 ? `${daysLeft} days left` : `${-daysLeft} days late`}</span>}
+                    {p.deadline ? fmtDate(p.deadline) : <span className="text-muted-foreground">Not set</span>}
+                    {p.status === "active" && daysLeft !== null && <span className="text-muted-foreground"> · {daysLeft >= 0 ? `${daysLeft} days left` : `${-daysLeft} days late`}</span>}
                   </span>
                   {canChangeDeadline(u, ctx) && (
-                    <ActionDialog trigger="Change" title="Change handover date" description="A reason is required and is kept in the project history." action={setProjectDeadlineAction}>
+                    <ActionDialog trigger={p.deadline ? "Change" : "Set date"} title={p.deadline ? "Change handover date" : "Set handover date"} description={p.deadline ? "A reason is required and is kept in the project history." : "Every step gets a deadline worked out backwards from this date using the standard durations."} action={setProjectDeadlineAction}>
                       <input type="hidden" name="projectId" value={p.id} />
                       <input type="hidden" name="back" value={back} />
                       <div className="space-y-2">
                         <Label htmlFor="deadline">New date</Label>
-                        <Input id="deadline" type="date" name="deadline" required defaultValue={p.deadline} />
+                        <Input id="deadline" type="date" name="deadline" required defaultValue={p.deadline ?? undefined} />
                       </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="reason">Reason</Label>
-                        <Input id="reason" name="reason" required placeholder="Why is it changing?" />
-                      </div>
+                      {p.deadline && (
+                        <div className="space-y-2">
+                          <Label htmlFor="reason">Reason</Label>
+                          <Input id="reason" name="reason" required placeholder="Why is it changing?" />
+                        </div>
+                      )}
                     </ActionDialog>
                   )}
                 </div>

@@ -32,6 +32,7 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { authClient } from "@/lib/auth-client";
+import { useOpenNewProject } from "@/components/new-project-dialog";
 
 const icons = { dashboard: LayoutDashboard, tasks: ListChecks, projects: FolderKanban, handovers: BookOpenCheck, new: PlusCircle, bell: Bell, users: Users, sections: Network, stages: Settings2 } as const;
 export type NavIcon = keyof typeof icons;
@@ -40,6 +41,8 @@ export interface NavItem {
   label: string;
   icon: NavIcon;
   badge?: number;
+  /** Opens the New project dialog instead of going to a page. */
+  newProject?: boolean;
 }
 
 function initials(name: string) {
@@ -53,7 +56,8 @@ function initials(name: string) {
 
 export function AppSidebar({ main, admin, user }: { main: NavItem[]; admin: NavItem[]; user: { name: string; email: string; roleLabel: string } }) {
   const path = usePathname();
-  const active = (href: string) => (href === "/" ? path === "/" : path === href || (path.startsWith(`${href}/`) && !(href === "/projects" && path === "/projects/new")));
+  const openNewProject = useOpenNewProject();
+  const active = (href: string) => (href === "/" ? path === "/" : path === href || (path.startsWith(`${href}/`)));
 
   const group = (label: string | null, items: NavItem[]) => (
     <SidebarGroup>
@@ -61,6 +65,15 @@ export function AppSidebar({ main, admin, user }: { main: NavItem[]; admin: NavI
       <SidebarMenu>
         {items.map((it) => {
           const Icon = icons[it.icon];
+          if (it.newProject)
+            return (
+              <SidebarMenuItem key={it.href}>
+                <SidebarMenuButton onClick={() => openNewProject?.()}>
+                  <Icon />
+                  <span>{it.label}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            );
           return (
             <SidebarMenuItem key={it.href}>
               <SidebarMenuButton isActive={active(it.href)} render={<Link href={it.href} />}>

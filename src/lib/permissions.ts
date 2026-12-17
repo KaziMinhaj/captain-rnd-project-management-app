@@ -30,7 +30,7 @@ export interface Actor {
   sectionId: number | null;
 }
 export interface ProjectCtx {
-  sectionId: number;
+  sectionId: number | null;
   status: ProjectStatus;
 }
 export interface StageCtx {

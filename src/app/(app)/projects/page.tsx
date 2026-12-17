@@ -1,10 +1,10 @@
-import Link from "next/link";
 import { requireUser } from "@/server/session";
 import { listProjects, listSections } from "@/server/queries";
 import { ProjectRow } from "@/components/project-row";
 import { PageHeader } from "@/components/status";
 import { FormSelect } from "@/components/form-select";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { NewProjectButton } from "@/components/new-project-dialog";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { canCreateProject } from "@/lib/permissions";
@@ -33,11 +33,7 @@ export default async function ProjectsPage({ searchParams }: PageProps<"/project
   return (
     <div className="space-y-6">
       <PageHeader title={u.role === "production_manager" ? "Handovers" : "Projects"} description={`${items.length} project${items.length === 1 ? "" : "s"}${stuck ? " · showing stuck only" : ""}`}>
-        {canCreateProject(u) && (
-          <Link href="/projects/new" className={buttonVariants()}>
-            New project
-          </Link>
-        )}
+        {canCreateProject(u) && <NewProjectButton />}
       </PageHeader>
 
       <Card size="sm">

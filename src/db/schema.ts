@@ -109,12 +109,13 @@ export const projects = pgTable("projects", {
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
   type: text("type").notNull().default("New book"),
+  edition: text("edition").notNull().default(""),
   priority: text("priority").notNull().default("normal"), // low | normal | high
   description: text("description").notNull().default(""),
-  sectionId: integer("section_id").notNull().references(() => sections.id),
+  sectionId: integer("section_id").references(() => sections.id),
   flowId: integer("flow_id").notNull().references(() => flows.id),
   ownerId: text("owner_id").references(() => user.id),
-  deadline: date("deadline", { mode: "string" }).notNull(),
+  deadline: date("deadline", { mode: "string" }),
   status: text("status").notNull().default("active"), // active | awaiting_acceptance | completed
   handedOverAt: timestamp("handed_over_at"),
   acceptedAt: timestamp("accepted_at"),

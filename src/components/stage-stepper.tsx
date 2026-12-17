@@ -1,10 +1,10 @@
+import { TrackTag } from "@/components/status";
 import { Check, Minus } from "lucide-react";
 import { addRoundAction, unskipStageAction } from "@/app/actions";
 import { fmtDate } from "./status";
 import { QuickAction, type StageRow } from "./stage-card";
 import { cn } from "@/lib/utils";
 
-const TRACK: Record<string, string> = { common: "Shared", text: "Text", design: "Design" };
 
 export type StepState = "done" | "skipped" | "current" | "blocked" | "upcoming";
 
@@ -60,7 +60,7 @@ export function StageStepper({ rows, ready, canRestructure, back, today }: { row
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className={cn("font-medium leading-6", state === "upcoming" && "text-muted-foreground", state === "skipped" && "text-muted-foreground line-through")}>{s.name}</span>
                 {s.round > 1 && <span className="text-xs text-muted-foreground">Round {s.round}</span>}
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{TRACK[s.track] ?? s.track}</span>
+                <TrackTag track={s.track} className="h-5 px-1.5 text-[11px]" />
                 {state === "current" && <span className="text-xs font-medium text-primary">Current</span>}
                 {state === "blocked" && <span className="text-xs font-medium text-destructive">Blocked</span>}
               </div>
