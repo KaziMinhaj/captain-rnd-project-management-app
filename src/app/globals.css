@@ -128,3 +128,8 @@
     @apply font-sans;
   }
 }
+
+/* Flow editor: keep the × on arrows above a selected (raised) arrow. */
+.react-flow__edgelabel-renderer {
+  z-index: 1001;
+}

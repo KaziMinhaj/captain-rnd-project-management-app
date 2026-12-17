@@ -8,6 +8,7 @@ import {
   remainingCriticalDays,
   riskLevel,
   roundsExceeded,
+  flowProblems,
   type WStage,
 } from "./workflow";
 
@@ -97,5 +98,28 @@ describe("roundsExceeded", () => {
     expect(roundsExceeded(3, 3)).toBe(false);
     expect(roundsExceeded(4, 3)).toBe(true);
     expect(roundsExceeded(9, null)).toBe(false);
+  });
+});
+
+describe("flowProblems", () => {
+  const r = (key: string, dependsOn: string[], isAcceptance = false) => ({ key, name: key.toUpperCase(), dependsOn, isAcceptance });
+
+  it("accepts the default flow", () => {
+    expect(flowProblems(DEFAULT_STAGES.map((d) => ({ ...d, isAcceptance: !!d.isAcceptance })))).toEqual([]);
+  });
+
+  it("lists every box that does not lead to the handover", () => {
+    const p = flowProblems([r("a", []), r("b", ["a"]), r("c", []), r("h", ["b"], true)]);
+    expect(p.map((x) => x.keys)).toEqual([["c"]]);
+    expect(p[0].message).toMatch(/"C" must lead to the handover/);
+  });
+
+  it("needs exactly one handover", () => {
+    expect(flowProblems([r("a", [])])[0].message).toMatch(/exactly one/);
+    expect(flowProblems([r("a", []), r("h1", ["a"], true), r("h2", ["a"], true)])[0].keys).toEqual(["h1", "h2"]);
+  });
+
+  it("reports loops", () => {
+    expect(flowProblems([r("a", ["b"]), r("b", ["a"]), r("h", ["b"], true)])[0].message).toMatch(/cycle/);
   });
 });

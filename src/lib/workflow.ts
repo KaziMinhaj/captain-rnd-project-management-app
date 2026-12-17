@@ -37,6 +37,40 @@ export function validateTemplate(stages: Pick<WStage, "key" | "dependsOn">[]): s
   return errors;
 }
 
+export interface FlowRow {
+  key: string;
+  name: string;
+  dependsOn: string[];
+  isAcceptance: boolean;
+}
+export interface FlowProblem {
+  message: string;
+  /** Stages the problem is about (empty for whole-flow problems). */
+  keys: string[];
+}
+
+/** Every structural problem in a flow; empty means it can be saved. */
+export function flowProblems(rows: FlowRow[]): FlowProblem[] {
+  const errs = validateTemplate(rows);
+  if (errs.length) return errs.map((message) => ({ message, keys: [] }));
+  const acc = rows.filter((r) => r.isAcceptance);
+  if (acc.length !== 1) return [{ message: "There must be exactly one Production handover stage", keys: acc.map((r) => r.key) }];
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const reach = new Set<string>();
+  const walk = (k: string) => {
+    for (const d of byKey.get(k)!.dependsOn) {
+      if (!reach.has(d)) {
+        reach.add(d);
+        walk(d);
+      }
+    }
+  };
+  walk(acc[0].key);
+  return rows
+    .filter((r) => !r.isAcceptance && !reach.has(r.key))
+    .map((r) => ({ message: `"${r.name}" must lead to the handover stage (something after it has to depend on it)`, keys: [r.key] }));
+}
+
 /** Kahn's algorithm. Returns null on a cycle. */
 function topoOrder(stages: Pick<WStage, "key" | "dependsOn">[]): string[] | null {
   const indeg = new Map(stages.map((s) => [s.key, s.dependsOn.length]));

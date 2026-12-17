@@ -52,7 +52,7 @@ function Diagram({ stages }: { stages: DiagramStage[] }) {
   }, [measured, visible, fitView]);
   const { nodes, edges } = useMemo(() => {
     const edges: Edge[] = stages.flatMap((s) =>
-      s.dependsOn.map((d) => ({ id: `${d}->${s.key}`, source: d, target: s.key, markerEnd: { type: MarkerType.ArrowClosed }, animated: stages.find((x) => x.key === d)?.state === "done" && s.state === "current" })),
+      s.dependsOn.map((d) => ({ id: `${d}->${s.key}`, source: d, target: s.key, type: "smoothstep", markerEnd: { type: MarkerType.ArrowClosed }, animated: stages.find((x) => x.key === d)?.state === "done" && s.state === "current" })),
     );
     const complete = stages.every((s) => s.posX !== null && s.posY !== null);
     const auto = complete ? {} : autoLayout(stages.map((s) => s.key), edges);

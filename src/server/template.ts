@@ -2,11 +2,10 @@ import { asc, eq, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import { schema } from "@/db";
 import { ROLES, type Actor } from "@/lib/permissions";
-import { validateTemplate } from "@/lib/workflow";
+import { flowProblems, type FlowRow } from "@/lib/workflow";
 import { AppError } from "./services";
 
 const { templateStages, flows, projects } = schema;
-type Row = typeof templateStages.$inferSelect;
 
 const TRACKS = ["common", "text", "design"];
 const need = (c: boolean, m: string) => {
@@ -15,25 +14,8 @@ const need = (c: boolean, m: string) => {
 const admin = (a: Actor) => need(a.role === "admin", "Admin only");
 
 /** Structural rules every template must satisfy before it is saved. */
-export function checkTemplate(rows: Pick<Row, "key" | "name" | "dependsOn" | "isAcceptance">[]): string | null {
-  const errs = validateTemplate(rows);
-  if (errs.length) return errs[0];
-  const acc = rows.filter((r) => r.isAcceptance);
-  if (acc.length !== 1) return "There must be exactly one Production handover stage";
-  const byKey = new Map(rows.map((r) => [r.key, r]));
-  const reach = new Set<string>();
-  const walk = (k: string) => {
-    for (const d of byKey.get(k)!.dependsOn) {
-      if (!reach.has(d)) {
-        reach.add(d);
-        walk(d);
-      }
-    }
-  };
-  walk(acc[0].key);
-  const orphan = rows.find((r) => !r.isAcceptance && !reach.has(r.key));
-  if (orphan) return `"${orphan.name}" must lead to the handover stage (something after it has to depend on it)`;
-  return null;
+export function checkTemplate(rows: FlowRow[]): string | null {
+  return flowProblems(rows)[0]?.message ?? null;
 }
 
 /** Drops dependencies already implied by another dependency (A→B→C makes C→A redundant). */
